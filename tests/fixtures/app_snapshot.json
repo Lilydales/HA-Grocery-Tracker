@@ -1,0 +1,343 @@
+{
+ "status": {
+  "ok": true,
+  "problem": false,
+  "alerts": {
+   "error": 0,
+   "warning": 0,
+   "info": 0
+  },
+  "started_at": "2026-12-10T00:49:29+00:00",
+  "scheduler_running": true,
+  "storage_ok": true,
+  "collecting_now": [],
+  "debug_logging": false,
+  "stores": [
+   {
+    "key": "coles",
+    "name": "Coles",
+    "site": "coles.com.au",
+    "week_start": "2026-12-09",
+    "week_end": "2026-12-15",
+    "products": 6,
+    "state": "idle",
+    "schedule_enabled": true,
+    "next_start": "2026-12-12T07:00:00+11:00",
+    "pages_saved": null,
+    "pages_estimated": null,
+    "failures_in_a_row": 0,
+    "failure_limit": 5,
+    "last_failure": null,
+    "last_collected_at": "2026-12-09T01:00:00+00:00"
+   },
+   {
+    "key": "profile-2ba099bb7fa546b7a8dea872684b6bf2",
+    "name": "Chemist Warehouse - Mouth Wash",
+    "site": "shop.example",
+    "week_start": "2026-12-09",
+    "week_end": "2026-12-15",
+    "products": 11,
+    "state": "idle",
+    "schedule_enabled": false,
+    "next_start": null,
+    "pages_saved": null,
+    "pages_estimated": null,
+    "failures_in_a_row": 0,
+    "failure_limit": 5,
+    "last_failure": null,
+    "last_collected_at": "2026-12-09T01:00:00+00:00"
+   }
+  ],
+  "version": "0.17.0"
+ },
+ "alerts": {
+  "alerts": [],
+  "counts": {
+   "error": 0,
+   "warning": 0,
+   "info": 0
+  },
+  "recent_errors": [],
+  "version": "0.17.0"
+ },
+ "basket": {
+  "items": 5,
+  "priced_items": 4,
+  "not_seen": [
+   "caviar"
+  ],
+  "cheapest_total": 12.97,
+  "per_store": [
+   {
+    "store": "coles",
+    "store_name": "Coles",
+    "total": 12.97,
+    "priced": 4,
+    "of": 4,
+    "complete": true,
+    "missing": [],
+    "partial": false,
+    "cheapest_for": 4
+   },
+   {
+    "store": "profile-2ba099bb7fa546b7a8dea872684b6bf2",
+    "store_name": "Chemist Warehouse - Mouth Wash",
+    "total": 4.2,
+    "priced": 1,
+    "of": 4,
+    "complete": false,
+    "missing": [
+     "mouthwash -60ml",
+     "almond milk",
+     "toothpaste"
+    ],
+    "partial": false,
+    "cheapest_for": 0
+   }
+  ],
+  "best_single_store": "coles",
+  "best_single_store_name": "Coles",
+  "best_single_store_total": 12.97,
+  "savings_vs_best_single_store": 0.0,
+  "stores_in_split": [
+   "coles"
+  ],
+  "any_partial_store": false,
+  "currency": "AUD",
+  "version": "0.17.0"
+ },
+ "tracked": {
+  "currency": "AUD",
+  "count": 5,
+  "tracked": [
+   {
+    "id": "4d9c73f5de04",
+    "label": "mouthwash -60ml",
+    "kind": "keyword",
+    "value": "mouthwash -60ml",
+    "store": "coles",
+    "target_price": 3.5,
+    "qty": 1,
+    "by_store": [
+     {
+      "store": "coles",
+      "store_name": "Coles",
+      "lowest_price": 3.49,
+      "name": "Listerine Cool Mint Mouthwash 500mL",
+      "unit_price": "$0.70 per 100mL",
+      "on_special": true,
+      "match_count": 2,
+      "partial": false
+     }
+    ],
+    "cheapest_store": "coles",
+    "cheapest_store_name": "Coles",
+    "cheapest_tie": false,
+    "match_count": 2,
+    "matches": [
+     {
+      "store_name": "Coles",
+      "name": "Listerine Cool Mint Mouthwash 500mL",
+      "price": 3.49,
+      "on_special": false
+     },
+     {
+      "store_name": "Coles",
+      "name": "Colgate Plax Mouthwash 1L",
+      "price": 5.0,
+      "was_price": 7.0,
+      "on_special": true
+     }
+    ],
+    "seen": true,
+    "lowest_price": 3.49,
+    "on_special": true,
+    "below_target": true,
+    "seen_last_week": false,
+    "last_week_lowest": null,
+    "price_change": null,
+    "new_this_week": true
+   },
+   {
+    "id": "2d3116dcfdf5",
+    "label": "almond milk",
+    "kind": "keyword",
+    "value": "almond milk",
+    "store": null,
+    "target_price": null,
+    "qty": 1,
+    "by_store": [
+     {
+      "store": "coles",
+      "store_name": "Coles",
+      "lowest_price": 2.5,
+      "name": "Almond Milk Unsweetened 1L",
+      "unit_price": null,
+      "on_special": true,
+      "match_count": 1,
+      "partial": false
+     }
+    ],
+    "cheapest_store": "coles",
+    "cheapest_store_name": "Coles",
+    "cheapest_tie": false,
+    "match_count": 1,
+    "matches": [
+     {
+      "store_name": "Coles",
+      "name": "Almond Milk Unsweetened 1L",
+      "price": 2.5,
+      "on_special": true,
+      "promotion": "1/2 Price"
+     }
+    ],
+    "seen": true,
+    "lowest_price": 2.5,
+    "on_special": true,
+    "below_target": false,
+    "seen_last_week": true,
+    "last_week_lowest": 3.5,
+    "price_change": -1.0,
+    "new_this_week": false
+   },
+   {
+    "id": "06539c2baf75",
+    "label": "toothpaste",
+    "kind": "keyword",
+    "value": "toothpaste",
+    "store": "coles",
+    "target_price": null,
+    "qty": 1,
+    "by_store": [
+     {
+      "store": "coles",
+      "store_name": "Coles",
+      "lowest_price": 3.0,
+      "name": "Colgate Toothpaste 110g",
+      "unit_price": "$2.73 per 100g",
+      "on_special": false,
+      "match_count": 1,
+      "partial": false
+     }
+    ],
+    "cheapest_store": "coles",
+    "cheapest_store_name": "Coles",
+    "cheapest_tie": false,
+    "match_count": 1,
+    "matches": [
+     {
+      "store_name": "Coles",
+      "name": "Colgate Toothpaste 110g",
+      "price": 3.0,
+      "on_special": false
+     }
+    ],
+    "seen": true,
+    "lowest_price": 3.0,
+    "on_special": false,
+    "below_target": false,
+    "seen_last_week": true,
+    "last_week_lowest": 5.5,
+    "price_change": -2.5,
+    "new_this_week": false
+   },
+   {
+    "id": "cbfffb078525",
+    "label": "caviar",
+    "kind": "keyword",
+    "value": "caviar",
+    "store": null,
+    "target_price": null,
+    "qty": 1,
+    "by_store": [],
+    "cheapest_store": null,
+    "cheapest_store_name": null,
+    "cheapest_tie": false,
+    "match_count": 0,
+    "matches": [],
+    "seen": false,
+    "lowest_price": null,
+    "on_special": false,
+    "below_target": false,
+    "seen_last_week": false,
+    "last_week_lowest": null,
+    "price_change": null,
+    "new_this_week": false
+   },
+   {
+    "id": "bf389b77174c",
+    "label": "mouthwash",
+    "kind": "keyword",
+    "value": "mouthwash",
+    "store": null,
+    "target_price": null,
+    "qty": 2,
+    "by_store": [
+     {
+      "store": "coles",
+      "store_name": "Coles",
+      "lowest_price": 1.99,
+      "name": "Listerine Mouthwash Travel 60mL",
+      "unit_price": "$3.32 per 100mL",
+      "on_special": true,
+      "match_count": 3,
+      "partial": false
+     },
+     {
+      "store": "profile-2ba099bb7fa546b7a8dea872684b6bf2",
+      "store_name": "Chemist Warehouse - Mouth Wash",
+      "lowest_price": 2.1,
+      "name": "Generic Mouthwash 100mL",
+      "unit_price": null,
+      "on_special": false,
+      "match_count": 11,
+      "partial": false
+     }
+    ],
+    "cheapest_store": "coles",
+    "cheapest_store_name": "Coles",
+    "cheapest_tie": false,
+    "match_count": 14,
+    "matches": [
+     {
+      "store_name": "Coles",
+      "name": "Listerine Mouthwash Travel 60mL",
+      "price": 1.99,
+      "on_special": false
+     },
+     {
+      "store_name": "Chemist Warehouse - Mouth Wash",
+      "name": "Generic Mouthwash 100mL",
+      "price": 2.1,
+      "on_special": false
+     },
+     {
+      "store_name": "Chemist Warehouse - Mouth Wash",
+      "name": "Generic Mouthwash 200mL",
+      "price": 2.2,
+      "on_special": false
+     }
+    ],
+    "seen": true,
+    "lowest_price": 1.99,
+    "on_special": true,
+    "below_target": false,
+    "seen_last_week": false,
+    "last_week_lowest": null,
+    "price_change": null,
+    "new_this_week": true
+   }
+  ],
+  "summary": {
+   "on_special": 3,
+   "below_target": 1,
+   "not_seen": 1
+  },
+  "version": "0.17.0"
+ },
+ "ping": {
+  "ok": true,
+  "name": "Grocery Tracker",
+  "version": "0.17.0"
+ }
+}

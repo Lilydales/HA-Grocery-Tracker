@@ -1,0 +1,43 @@
+{
+  "entity": {
+    "sensor": {
+      "basket_total": {
+        "default": "mdi:cart"
+      },
+      "basket_savings": {
+        "default": "mdi:cash-minus"
+      },
+      "best_single_store": {
+        "default": "mdi:store-check"
+      },
+      "tracked_items": {
+        "default": "mdi:format-list-bulleted"
+      },
+      "tracked_on_special": {
+        "default": "mdi:tag-heart"
+      },
+      "tracked_below_target": {
+        "default": "mdi:target"
+      },
+      "tracked_not_seen": {
+        "default": "mdi:eye-off-outline"
+      },
+      "alerts": {
+        "default": "mdi:bell-alert-outline"
+      },
+      "store_state": {
+        "default": "mdi:store-cog",
+        "state": {
+          "collecting": "mdi:cloud-download",
+          "waiting": "mdi:timer-sand",
+          "retrying": "mdi:refresh-alert",
+          "stopped": "mdi:pause-circle-outline",
+          "queued": "mdi:tray-full"
+        }
+      },
+      "store_products": {
+        "default": "mdi:package-variant"
+      }
+    }
+  }
+}

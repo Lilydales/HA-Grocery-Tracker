@@ -1,0 +1,120 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Grocery Tracker",
+        "description": "Enter the address of the Grocery Tracker app and its API token. In the app, open **Settings** and copy the token from the Home Assistant API section.\n\nIf the app runs as a local Home Assistant app, the default address is correct.",
+        "data": {
+          "url": "App address",
+          "token": "API token"
+        },
+        "data_description": {
+          "url": "For example http://local-grocery-tracker:8099, or http://192.168.1.20:8099 if the app runs elsewhere.",
+          "token": "Shown in the app's Settings. It is checked now and stored by Home Assistant."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Enter the new token",
+        "description": "Grocery Tracker at {url} refused the saved token. This usually happens after the token is regenerated in the app's Settings. Paste the new token.",
+        "data": {
+          "token": "API token"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the app address or token",
+        "description": "Entities keep their names, areas and history when you change these.",
+        "data": {
+          "url": "App address",
+          "token": "API token"
+        },
+        "data_description": {
+          "url": "For example http://local-grocery-tracker:8099",
+          "token": "Shown in the app's Settings."
+        }
+      }
+    },
+    "error": {
+      "invalid_url": "That is not a valid address. Use a form like http://local-grocery-tracker:8099.",
+      "invalid_auth": "The app refused that token. Copy it again from the app's Settings.",
+      "cannot_connect": "Could not reach the app at that address. Check that it is running.",
+      "api_disabled": "The app answered, but its Home Assistant API is switched off. Turn it on in the app's Settings.",
+      "not_grocery_tracker": "Something answered at that address, but it does not look like Grocery Tracker.",
+      "already_configured": "That app address is already set up.",
+      "app_too_old": "The app answered, but it is older than version 0.17.0. Update the Grocery Tracker app first."
+    },
+    "abort": {
+      "already_configured": "That app is already set up.",
+      "reauth_successful": "The new token was accepted.",
+      "reconfigure_successful": "The app address and token were updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Grocery Tracker options",
+        "data": {
+          "scan_interval": "Update every (minutes)"
+        },
+        "data_description": {
+          "scan_interval": "How often to read the app. Prices change at most a few times a week, so the default of 5 minutes is plenty."
+        }
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "basket_total": {
+        "name": "Basket total (cheapest)"
+      },
+      "basket_savings": {
+        "name": "Basket savings from splitting"
+      },
+      "best_single_store": {
+        "name": "Cheapest single store"
+      },
+      "tracked_items": {
+        "name": "Tracked items"
+      },
+      "tracked_on_special": {
+        "name": "Tracked on special"
+      },
+      "tracked_below_target": {
+        "name": "Tracked below target"
+      },
+      "tracked_not_seen": {
+        "name": "Tracked not seen this week"
+      },
+      "alerts": {
+        "name": "Alerts"
+      },
+      "store_state": {
+        "name": "Status",
+        "state": {
+          "idle": "Idle",
+          "queued": "Queued",
+          "collecting": "Collecting",
+          "waiting": "Waiting",
+          "retrying": "Retrying",
+          "stopped": "Stopped"
+        }
+      },
+      "store_products": {
+        "name": "Products this week"
+      },
+      "store_last_collected": {
+        "name": "Last collected"
+      },
+      "store_next_start": {
+        "name": "Next scheduled start"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem"
+      },
+      "collecting": {
+        "name": "Collecting prices"
+      }
+    }
+  }
+}
