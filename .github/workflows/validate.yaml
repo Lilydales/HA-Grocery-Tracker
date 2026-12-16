@@ -5,6 +5,7 @@ on:
   pull_request:
   schedule:
     - cron: "0 5 * * 1"
+  workflow_dispatch:
 
 jobs:
   hacs:
@@ -30,3 +31,49 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements_test.txt
       - run: pytest
+
+  # Publishes a GitHub release, and its tag, when the version in manifest.json has none yet. HACS shows the tag of the latest release as the version: without a release it
+  # shows a commit hash. To ship a new version, change "version" in manifest.json, add a "## <version>" section to CHANGELOG.md (it becomes the release notes), and merge to
+  # main. A push that does not change the version does nothing. It only runs on main, and only once the tests have passed. See .github/scripts/release.py.
+  release:
+    name: Release
+    needs: tests
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the version and the release notes
+        id: version
+        run: python3 .github/scripts/release.py --manifest custom_components/grocery_tracker/manifest.json --changelog CHANGELOG.md --notes release_notes.md
+
+      - name: Publish the release if there is not one yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.version.outputs.tag }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists. Nothing to do."
+            exit 0
+          fi
+          flags=(--title "${TAG#v}" --notes-file release_notes.md)
+          if [ "$PRERELEASE" = "true" ]; then
+            flags+=(--prerelease)
+          else
+            flags+=(--latest)
+          fi
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" > /dev/null 2>&1; then
+            echo "The tag $TAG exists without a release. Publishing a release for it."
+            gh release create "$TAG" --verify-tag "${flags[@]}"
+          else
+            echo "Creating the tag $TAG at ${GITHUB_SHA} and publishing its release."
+            gh release create "$TAG" --target "${GITHUB_SHA}" "${flags[@]}"
+          fi
