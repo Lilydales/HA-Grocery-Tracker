@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Grocery Tracker card harness</title>
+<!-- A stand-in for Home Assistant's page: the colours it defines, and an <ha-card>. The card file is the real one. -->
+<style>
+  :root { --primary-color:#03a9f4; --primary-text-color:#e1e1e1; --secondary-text-color:#9b9b9b; --divider-color:rgba(225,225,225,.12);
+          --card-background-color:#1c1c1c; --ha-card-background:#1c1c1c; --ha-card-border-radius:12px; --success-color:#43a047; --warning-color:#ffa600; --error-color:#db4437;
+          --ha-card-header-font-size:20px; font-family:Roboto, Arial, sans-serif; }
+  body.light { --primary-text-color:#212121; --secondary-text-color:#727272; --divider-color:rgba(0,0,0,.12); --card-background-color:#fff; --ha-card-background:#fff; }
+  body { margin:0; padding:12px; background:#111; }
+  body.light { background:#e9e9e9; }
+  #stage { }
+</style>
+<script>
+  class HaCard extends HTMLElement {
+    constructor() {
+      super();
+      this.attachShadow({ mode: 'open' }).innerHTML = '<style>:host{display:block;background:var(--ha-card-background);border-radius:var(--ha-card-border-radius);color:var(--primary-text-color)}</style><slot></slot>';
+    }
+  }
+  customElements.define('ha-card', HaCard);
+</script>
+<script src="../../custom_components/grocery_tracker/frontend/grocery-tracker-card.js"></script>
+<div id="stage"></div>

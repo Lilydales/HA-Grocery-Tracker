@@ -27,6 +27,15 @@ MAX_ATTRIBUTE_ITEMS = 25
 # This avoids deleting them (and any renames) because the app was briefly empty while it restarted.
 PRUNE_AFTER_MISSES = 2
 
+# The dashboard card asks for what it shows through one websocket command (see dashboard_ws.py). The answer is kept this long, so several cards, or a card and its
+# editor, share one fetch from the app instead of making one each.
+DASHBOARD_CACHE_SECONDS = 60
+
+# The card is one file in this integration's frontend folder, served at CARD_URL and loaded by Home Assistant for every dashboard (see card.py). CARD_VERSION is added to
+# its address so a browser fetches the new file after an update. Keep it equal to the version in manifest.json (a test checks it).
+CARD_URL = f"/{DOMAIN}_static/grocery-tracker-card.js"
+CARD_VERSION = "0.2.0"
+
 
 def scan_interval(minutes: int | float) -> timedelta:
     """The polling interval for a number of minutes, kept within the allowed range."""

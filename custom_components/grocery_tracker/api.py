@@ -118,6 +118,18 @@ class GroceryTrackerClient:
     async def tracked(self) -> dict[str, Any]:
         return await self._get("/tracked", {"compact": "1"})
 
+    async def tracked_full(self) -> dict[str, Any]:
+        """The tracking list with every match's photo and link, which the dashboard card draws. The sensors use the short form above."""
+        return await self._get("/tracked")
+
+    async def products(self, store: str, limit: int) -> list[dict[str, Any]]:
+        """The cheapest `limit` products of one store this week, cheapest first, with their photos and links."""
+        data = await self._get("/products", {"store": store, "sort": "price", "limit": str(int(limit))})
+        rows = data.get("products")
+        if not isinstance(rows, list):
+            raise BadResponse("The app's product list was not a list")
+        return [row for row in rows if isinstance(row, dict)]
+
     async def fetch_all(self) -> dict[str, Any]:
         """Everything the integration shows, fetched together so one refresh is one consistent snapshot."""
         status, alerts, basket, tracked = await asyncio.gather(

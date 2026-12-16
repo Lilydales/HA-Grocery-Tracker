@@ -4,7 +4,9 @@
 
 A custom integration that shows your Grocery Tracker app in Home Assistant: this week's basket total, the cheapest store for your list, your tracked items and each store's collection status. It only reads from the app. It never changes anything in it.
 
-It needs **Grocery Tracker app 0.17.0 or later**.
+From 0.2.0 it also brings a **dashboard card** that shows your tracked items, or the cheapest products at each store, as photos with prices (see [Dashboard card](#dashboard-card)).
+
+It needs **Grocery Tracker app 0.17.0 or later**. The dashboard card was written against app 0.38.0: an app that is too old to answer the card says so on the card.
 
 ## Install
 
@@ -44,8 +46,41 @@ If you later make a new token in the app, Home Assistant asks for the new one. Y
 
 Tracked items and stores appear when you add them in the app, and are removed from Home Assistant after they have been gone for two updates in a row. A tracked item's name follows its label in the app.
 
+## Dashboard card
+
+The integration adds a card called **Grocery Tracker** to the dashboard card picker (**Edit dashboard → Add card → Grocery Tracker**). It shows:
+
+- **your tracked items**, each as its cheapest match this week with its photo, price, store and whether it is on special, under your target or has dropped in price, and which tracked items were not seen this week; or
+- **the cheapest products at each store** (every profile of one website is one store), when none of your tracked items are on this week's lists, or when you ask for it.
+
+It is a row you can swipe sideways (with arrows on a computer) or a grid, and has an **Open Grocery Tracker** button that goes to the app. A product read from a catalogue page by the app's AI reader shows only its part of the page picture. A tap on a product opens its page at the store.
+
+**It needs no setup beyond the integration.** Home Assistant loads the card for every dashboard by itself. After updating, restart Home Assistant and reload your browser page (a hard refresh, Ctrl+F5, if the card does not appear in the picker). If the card is still missing, add it by hand: **Settings → Dashboards → ⋮ → Resources → Add resource**, address `/grocery_tracker_static/grocery-tracker-card.js`, type **JavaScript module**. The log says "The Grocery Tracker card could not be registered" when Home Assistant refused to load it by itself.
+
+**Settings** (all of them are in the card's editor, or in YAML):
+
+```yaml
+type: custom:grocery-tracker-card
+view: auto            # auto = tracked items, else the cheapest at each store | tracked | stores
+per: 6                # products in each store (1 to 12), for the stores view
+layout: scroll        # scroll = a row to swipe | grid
+columns: 3            # how many fit across (1 to 6); fewer on a narrow card
+show_photos: true
+show_store: true
+show_header: true     # the title and the summary line
+title: ""             # empty uses "Your tracked items" or "The cheapest at each store"
+app_link: /local_grocery_tracker   # a path on Home Assistant, or a web address. Empty: no button
+app_label: Open Grocery Tracker
+refresh_minutes: 30
+entry_id: ""          # only if you have set up more than one Grocery Tracker
+```
+
+`app_link` is where the button goes. Open the app from Home Assistant's sidebar and copy the address after your Home Assistant's address (for example `/local_grocery_tracker` or `/hassio/ingress/local_grocery_tracker`) into it. A path stays inside Home Assistant; a web address opens in a new tab.
+
+**How it works.** A card in your browser cannot reach the app (its address only exists inside Home Assistant) and should not hold the app's token. So the card asks the integration, over Home Assistant's own signed-in connection, with the websocket command `grocery_tracker/dashboard`; the integration asks the app with the token it already has. The answer is kept for 60 seconds, so several cards share one request to the app. Nothing from the app is ever drawn as HTML: names, stores and notes are shown as text, and a picture or link is only used when it is a plain https address.
+
 ## Options
-**⋮ → Configure** sets how often Home Assistant reads the app: 1 to 60 minutes, default 5. Prices change a few times a week, so there is rarely a reason to go faster.
+**⋮ → Configure** sets how often Home Assistant reads the app: 1 to 60 minutes, default 5. Prices change a few times a week, so there is rarely a reason to go faster. (The dashboard card has its own refresh time, 30 minutes to start with.)
 
 ## Examples
 
@@ -90,6 +125,9 @@ Entity IDs follow your device and entity names, so check yours under **Settings 
 - **API is switched off.** Turn **API is on** back on in the app's Settings.
 - **Token refused.** Copy it again from the app's Settings. A new token makes the old one stop working.
 - **Numbers look old.** The app only changes when it has collected new prices. Check the store's *Last collected* sensor.
+- **The card says "Update the Grocery Tracker integration".** The card file is newer than the integration Home Assistant is running. Restart Home Assistant after updating.
+- **The card is not in the picker.** Reload the browser page with Ctrl+F5, then see the manual resource step above.
+- **The card shows no photos.** The photo is the store's own picture, loaded by your browser. Check that **Show photos** is on and that the store's pictures open when you tap the product.
 - **Reporting a bug.** Open **⋮ → Download diagnostics** on the integration and attach it. The token and address are removed.
 
 ## Developing
@@ -98,6 +136,11 @@ pip install -r requirements_test.txt
 pytest
 ```
 The tests use a snapshot of real output from the app (`tests/fixtures/app_snapshot.json`).
+
+The card is one plain JavaScript file, `custom_components/grocery_tracker/frontend/grocery-tracker-card.js`, with no build step. Its browser tests need Playwright and a Chromium, so they only run when asked:
+```
+GT_CARD_TESTS=1 pytest tests/card
+```
 
 Images in `brand/` are the Grocery Tracker icon. They are shown in Home Assistant 2026.3 and later, and ignored by older versions.
 

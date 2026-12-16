@@ -3,16 +3,26 @@ from __future__ import annotations
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
-from . import models
+from . import card, dashboard_ws, models
 from .api import GroceryTrackerClient
 from .const import CONF_TOKEN, CONF_URL, DOMAIN, PRUNE_AFTER_MISSES
 from .coordinator import GroceryTrackerConfigEntry, GroceryTrackerCoordinator
 from .entity import store_device_id, tracked_unique_prefix
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Once for Home Assistant, not once for each app: the dashboard card and the websocket command it uses."""
+    dashboard_ws.async_register(hass)
+    await card.async_register_card(hass)
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: GroceryTrackerConfigEntry) -> bool:
