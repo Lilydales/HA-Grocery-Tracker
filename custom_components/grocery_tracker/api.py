@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 from yarl import URL
@@ -121,6 +122,10 @@ class GroceryTrackerClient:
     async def tracked_full(self) -> dict[str, Any]:
         """The tracking list with every match's photo and link, which the dashboard card draws. The sensors use the short form above."""
         return await self._get("/tracked")
+
+    async def history(self, item_id: str) -> dict[str, Any]:
+        """The lowest matching price of one tracked item in each saved week, newest first: the little price history on the dashboard card."""
+        return await self._get(f"/tracked/{quote(str(item_id), safe='')}/history")
 
     async def products(self, store: str, limit: int) -> list[dict[str, Any]]:
         """The cheapest `limit` products of one store this week, cheapest first, with their photos and links."""

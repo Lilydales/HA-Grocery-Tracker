@@ -3,8 +3,9 @@
 The card cannot read the app itself: the browser cannot reach the app's address, and holds no token. So the card asks this integration over Home Assistant's websocket,
 and this module turns the app's answers into plain, already-checked groups of products for the card to draw.
 
-Two views, as in the app's own dashboard feed:
-  tracked  the things you track, each as its cheapest match this week, with whether it is on special or under your target
+Two views:
+  tracked  one section for each thing you track, laid out like the app's Tracking page: its name and how many products match it, what changed since last week, a few weeks
+           of its lowest price, and a row of the products themselves (the cheapest at each store, so they compare, or simply the cheapest few)
   stores   the cheapest products at each store (every profile of one website is one store, as on the Products page)
 "auto" is tracked when at least one tracked item is on this week's lists, and stores otherwise.
 
@@ -20,10 +21,17 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 VIEWS = ("auto", "tracked", "stores")
-DEFAULT_PER = 6
+MODES = ("stores", "cheapest")
+DEFAULT_PER = 6                  # products in each store, for the stores view
 MIN_PER, MAX_PER = 1, 12
-TRACKED_MAX = 30          # tracked items shown (the rest are in the app)
-FETCH_SLACK = 4           # fetch this many times what is shown from each store, so duplicates and sold-out items can be skipped
+DEFAULT_MATCHES = 6              # products shown for each tracked item
+MIN_MATCHES, MAX_MATCHES = 1, 12
+DEFAULT_ITEMS = 10               # tracked items shown (the rest are in the app)
+MIN_ITEMS, MAX_ITEMS = 1, 30
+TRACKED_MAX = MAX_ITEMS
+HISTORY_WEEKS = 8                # weeks of price history drawn for a tracked item
+HISTORY_PARALLEL = 4             # history is asked for four items at a time, so a long list is not a burst of requests
+FETCH_SLACK = 4                  # fetch this many times what is shown from each store, so duplicates and sold-out items can be skipped
 FETCH_MAX = 100
 NAME_CHARS = 120
 STORE_CHARS = 60
@@ -33,11 +41,13 @@ _SITE_SUFFIXES = ("com", "net", "org", "co", "gov", "edu")
 
 
 class Client(Protocol):
-    """What fetch_and_build needs from the API client (api.GroceryTrackerClient has both)."""
+    """What fetch_and_build needs from the API client (api.GroceryTrackerClient has all three)."""
 
     async def tracked_full(self) -> dict[str, Any]: ...
 
     async def products(self, store: str, limit: int) -> list[dict[str, Any]]: ...
+
+    async def history(self, item_id: str) -> dict[str, Any]: ...
 
 
 # ---- cleaning what came from a web page ----
@@ -115,6 +125,7 @@ def tile(row: dict[str, Any], *, special: bool | None = None, under_target: bool
         "under_target": bool(under_target),
         "drop": bool(drop),
         "target": price(target),
+        "sold_out": row.get("available") is False,
         "ai": row.get("read_by") == "ai",
         "page": int(row["catalogue_page"]) if isinstance(row.get("catalogue_page"), int) and not isinstance(row.get("catalogue_page"), bool) else None,
     }
@@ -174,9 +185,9 @@ def store_groups(stores: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"id": g["id"], "name": group_name(g["site"], g["names"]), "keys": g["keys"], "products": g["products"]} for g in (found[i] for i in order)]
 
 
-# ---- the two views ----
+# ---- the tracked view ----
 def _rank(item: dict[str, Any]) -> int:
-    """Smaller is more worth looking at: under target, then a price drop, then on special, then anything seen."""
+    """Smaller is more worth looking at, in the order of the app's Tracking page: under target, then a price drop, then on special, then anything seen."""
     if item.get("below_target"):
         return 0
     change = number(item.get("price_change"))
@@ -187,26 +198,111 @@ def _rank(item: dict[str, Any]) -> int:
     return 3
 
 
-def tracked_section(payload: dict[str, Any]) -> tuple[list[dict[str, Any]], list[str], dict[str, int], int]:
-    """(sections, the labels not seen this week, counts, how many tracked items there are) from the app's /tracked answer."""
+def ranked(payload: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """(the tracked items that have something to show, most interesting first; the ones that do not; how many there are in all) from the app's /tracked answer."""
     items = [i for i in _list(_dict(payload).get("tracked")) if isinstance(i, dict) and i.get("id")]
-    seen = [i for i in items if i.get("seen") and any(isinstance(m, dict) for m in _list(i.get("matches")))]
+    seen = [i for i in items if i.get("seen") and any(isinstance(m, dict) and price(m.get("price")) is not None for m in _list(i.get("matches")))]
     seen.sort(key=lambda i: (_rank(i), text(i.get("label")).casefold()))
-    tiles: list[dict[str, Any]] = []
-    for item in seen[:TRACKED_MAX]:
-        match = next(m for m in _list(item.get("matches")) if isinstance(m, dict))        # the lowest price: the app sorts a tracked item's matches that way
-        change = number(item.get("price_change"))
-        made = tile(match, special=bool(item.get("on_special")), under_target=bool(item.get("below_target")), drop=change is not None and change < 0, target=item.get("target_price"))
-        made["label"] = text(item.get("label"), 60) or None
-        tiles.append(made)
-    counts = {"tracked": len(items), "seen": len(seen), "on_special": sum(1 for i in seen if i.get("on_special")),
-              "under_target": sum(1 for i in seen if i.get("below_target"))}
     shown = {id(i) for i in seen}
-    not_seen = [text(i.get("label"), 60) for i in items if id(i) not in shown]         # not seen, or seen with nothing to show
-    sections = [{"id": "tracked", "title": "", "meta": "", "count": len(seen), "products": tiles}] if tiles else []
-    return sections, [n for n in not_seen if n], counts, len(items)
+    return seen, [i for i in items if id(i) not in shown], len(items)
 
 
+def shown_items(payload: Any, items: int) -> list[dict[str, Any]]:
+    """The tracked items the card will draw: the first `items` of the ranked list."""
+    return ranked(payload)[0][: min(MAX_ITEMS, max(MIN_ITEMS, int(items)))]
+
+
+def change_of(item: dict[str, Any]) -> dict[str, Any] | None:
+    """How this week's lowest price compares with last week's, as the Tracking page says it: {kind: down|up|same|new, amount, was}, or None with nothing to compare."""
+    if item.get("new_this_week"):
+        return {"kind": "new", "amount": None, "was": None}
+    delta, was = number(item.get("price_change")), price(item.get("last_week_lowest"))
+    if delta is None or was is None:
+        return None
+    kind = "down" if delta < -0.004 else "up" if delta > 0.004 else "same"
+    return {"kind": kind, "amount": round(abs(delta), 2) if kind != "same" else None, "was": was}
+
+
+def history_points(response: Any, weeks: int = HISTORY_WEEKS) -> list[float]:
+    """The lowest price in each of the last few weeks, oldest first, from the app's /tracked/<id>/history answer. One week is no history, so it gives none."""
+    rows = [r for r in _list(_dict(response).get("history")) if isinstance(r, dict)]
+    rows.sort(key=lambda r: str(r.get("release") or ""), reverse=True)                  # newest first, whatever order it came in
+    points = [price(r.get("lowest_price")) for r in rows[:weeks]]
+    found = [round(p, 2) for p in points if p is not None]
+    found.reverse()
+    return found if len(found) >= 2 else []
+
+
+def per_store_rows(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """The cheapest product in each store, cheapest first. The app's own list when it sends one (app 0.39 and later, which never leaves a store out). Otherwise the first
+    match of each store among the matches it did send, and then, for a store that only the by-store prices know, a row with a price and no photo."""
+    rows = [r for r in _list(item.get("store_best")) if isinstance(r, dict) and price(r.get("price")) is not None]
+    if not rows:
+        taken: set[Any] = set()
+        for row in sorted((m for m in _list(item.get("matches")) if isinstance(m, dict) and price(m.get("price")) is not None), key=lambda m: price(m.get("price")) or 0):
+            key = row.get("store") or row.get("store_name")
+            if key not in taken:
+                taken.add(key)
+                rows.append(row)
+    have = {r.get("store") for r in rows}
+    for entry in _list(item.get("by_store")):
+        if isinstance(entry, dict) and entry.get("store") not in have and price(entry.get("lowest_price")) is not None:
+            rows.append({"store": entry.get("store"), "store_name": entry.get("store_name"), "name": entry.get("name"), "price": entry.get("lowest_price"),
+                         "unit_price": entry.get("unit_price"), "on_special": entry.get("on_special")})
+    rows.sort(key=lambda r: (price(r.get("price")) or 0, text(r.get("store_name") or r.get("store")).casefold()))
+    return rows
+
+
+def cheapest_rows(item: dict[str, Any]) -> list[dict[str, Any]]:
+    """The cheapest matches overall, cheapest first (the app sends them in that order, but it is not relied on)."""
+    return sorted((m for m in _list(item.get("matches")) if isinstance(m, dict) and price(m.get("price")) is not None), key=lambda m: price(m.get("price")) or 0)
+
+
+def item_section(item: dict[str, Any], matches: int, mode: str, points: list[float]) -> dict[str, Any]:
+    """One tracked item as a section: its heading facts, what changed, its history, and the products to draw."""
+    rows = (cheapest_rows(item) if mode == "cheapest" else per_store_rows(item))[:matches]
+    prices = [price(r.get("price")) for r in rows]
+    lowest = price(item.get("lowest_price")) or min((p for p in prices if p is not None), default=None)
+    tiles = []
+    for row in rows:
+        made = tile(row)
+        cost = made["price"]
+        best = lowest is not None and cost is not None and cost - lowest < 0.005
+        made["cheapest"] = bool(best)
+        made["diff"] = round(cost - lowest, 2) if lowest is not None and cost is not None and not best else None
+        tiles.append(made)
+    count = item.get("match_count")
+    count = int(count) if isinstance(count, int) and not isinstance(count, bool) and count >= 0 else len(_list(item.get("matches")))
+    return {
+        "id": text(item.get("id"), 40),
+        "kind": "tracked",
+        "title": text(item.get("label"), 60),
+        "meta": f"{count} match{'' if count == 1 else 'es'}",
+        "count": count,
+        "lowest": lowest,
+        "special": bool(item.get("on_special")),
+        "under_target": bool(item.get("below_target")),
+        "target": price(item.get("target_price")),
+        "change": change_of(item),
+        "history": points,
+        "products": tiles,
+        "more": max(0, count - len(tiles)),
+    }
+
+
+def tracked_sections(payload: Any, matches: int, mode: str, items: int, histories: dict[str, list[float]] | None = None
+                     ) -> tuple[list[dict[str, Any]], list[str], dict[str, int], int]:
+    """(one section for each tracked item, the labels not seen this week, counts, how many tracked items are not drawn because of the limit)."""
+    seen, missing, total = ranked(payload)
+    limit = min(MAX_ITEMS, max(MIN_ITEMS, int(items)))
+    matches = min(MAX_MATCHES, max(MIN_MATCHES, int(matches)))
+    mode = mode if mode in MODES else "stores"
+    sections = [item_section(i, matches, mode, (histories or {}).get(str(i.get("id")), [])) for i in seen[:limit]]
+    counts = {"tracked": total, "seen": len(seen), "on_special": sum(1 for i in seen if i.get("on_special")), "under_target": sum(1 for i in seen if i.get("below_target"))}
+    return sections, [t for t in (text(i.get("label"), 60) for i in missing) if t], counts, max(0, len(seen) - limit)
+
+
+# ---- the stores view ----
 def stores_sections(stores: list[dict[str, Any]], products: dict[str, list[dict[str, Any]]], per: int) -> list[dict[str, Any]]:
     """The cheapest `per` products in each store group. A product two profiles of one website both list at one price is shown once."""
     sections = []
@@ -224,21 +320,24 @@ def stores_sections(stores: list[dict[str, Any]], products: dict[str, list[dict[
             if len(shown) >= per:
                 break
         if shown:
-            sections.append({"id": group["id"], "title": group["name"], "meta": f"{group['products']} items" if group["products"] else "", "count": group["products"], "products": shown})
+            sections.append({"id": group["id"], "kind": "store", "title": group["name"], "meta": f"{group['products']} items" if group["products"] else "",
+                             "count": group["products"], "products": shown})
     return sections
 
 
-def build(view: str, tracked_payload: dict[str, Any] | None, products: dict[str, list[dict[str, Any]]], stores: list[dict[str, Any]], per: int, now: datetime | None = None) -> dict[str, Any]:
+def build(view: str, tracked_payload: dict[str, Any] | None, products: dict[str, list[dict[str, Any]]], stores: list[dict[str, Any]], per: int, now: datetime | None = None,
+          *, matches: int = DEFAULT_MATCHES, mode: str = "stores", items: int = DEFAULT_ITEMS, histories: dict[str, list[float]] | None = None) -> dict[str, Any]:
     """The answer the card gets. `view` may be auto, tracked or stores; the answer says which one it is."""
     per = min(MAX_PER, max(MIN_PER, int(per)))
     sections: list[dict[str, Any]] = []
     not_seen: list[str] = []
+    more_items = 0
     counts = {"tracked": 0, "seen": 0, "on_special": 0, "under_target": 0}
     if tracked_payload is not None:
-        sections, not_seen, counts, _ = tracked_section(tracked_payload)
+        sections, not_seen, counts, more_items = tracked_sections(tracked_payload, matches, mode, items, histories)
     resolved = view if view in ("tracked", "stores") else ("tracked" if counts["seen"] else "stores")
     if resolved == "stores":
-        sections, not_seen = stores_sections(stores, products, per), []
+        sections, not_seen, more_items = stores_sections(stores, products, per), [], 0
     empty = None
     if not sections:
         empty = ("no_tracked" if not counts["tracked"] else "none_seen") if resolved == "tracked" else "no_products"
@@ -248,6 +347,7 @@ def build(view: str, tracked_payload: dict[str, Any] | None, products: dict[str,
         "updated": (now or datetime.now(timezone.utc)).isoformat(timespec="seconds"),
         "counts": counts,
         "sections": sections,
+        "more_items": more_items,
         "not_seen": not_seen[:12],
         "not_seen_more": max(0, len(not_seen) - 12),
         "empty": empty,
@@ -259,19 +359,38 @@ def wanted_from(view: str, per: int) -> int:
     return min(FETCH_MAX, min(MAX_PER, max(MIN_PER, int(per))) * FETCH_SLACK + 8)
 
 
-async def fetch_and_build(client: Client, stores: list[dict[str, Any]], view: str, per: int, now: datetime | None = None) -> dict[str, Any]:
-    """Ask the app only for what the view needs, then build the answer. Tracked needs one call; stores needs one for each store, asked together."""
+async def fetch_histories(client: Client, ids: list[str]) -> dict[str, list[float]]:
+    """The recent price history of each item, a few at a time. A history that cannot be read is just left out: it is an extra, and never stops the card."""
+    gate = asyncio.Semaphore(HISTORY_PARALLEL)
+
+    async def one(item_id: str) -> tuple[str, list[float]]:
+        async with gate:
+            try:
+                return item_id, history_points(await client.history(item_id))
+            except Exception:  # noqa: BLE001 - a failed extra is an empty one
+                return item_id, []
+
+    return dict(await asyncio.gather(*(one(i) for i in ids)))
+
+
+async def fetch_and_build(client: Client, stores: list[dict[str, Any]], view: str, per: int, now: datetime | None = None, *, matches: int = DEFAULT_MATCHES,
+                          mode: str = "stores", items: int = DEFAULT_ITEMS, history: bool = True) -> dict[str, Any]:
+    """Ask the app only for what the view needs, then build the answer. Tracked needs one call, and one more for the history of each item shown; stores needs one call for
+    each store, asked together."""
     if view not in VIEWS:
         view = "auto"
     per = min(MAX_PER, max(MIN_PER, int(per)))
     tracked = await client.tracked_full() if view in ("auto", "tracked") else None
     resolved = view
     if view == "auto":
-        resolved = "tracked" if tracked_section(tracked or {})[2]["seen"] else "stores"
+        resolved = "tracked" if ranked(tracked)[0] else "stores"
     products: dict[str, list[dict[str, Any]]] = {}
+    histories: dict[str, list[float]] = {}
     if resolved == "stores":
         keys = [text(s.get("key"), 80) for s in stores if text(s.get("key"), 80)]
         limit = wanted_from(resolved, per)
         answers = await asyncio.gather(*(client.products(key, limit) for key in keys))
         products = dict(zip(keys, answers))
-    return build(resolved, tracked if resolved == "tracked" else None, products, stores, per, now)
+    elif history:
+        histories = await fetch_histories(client, [str(i["id"]) for i in shown_items(tracked, items)])
+    return build(resolved, tracked if resolved == "tracked" else None, products, stores, per, now, matches=matches, mode=mode, items=items, histories=histories)

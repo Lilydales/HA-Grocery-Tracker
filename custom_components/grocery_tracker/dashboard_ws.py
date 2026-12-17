@@ -14,7 +14,20 @@ from homeassistant.core import HomeAssistant
 from . import models
 from .api import ApiDisabled, AppTooOld, BadResponse, CannotConnect, GroceryTrackerError, InvalidAuth
 from .const import DASHBOARD_CACHE_SECONDS, DOMAIN, LOGGER
-from .dashboard import DEFAULT_PER, MAX_PER, MIN_PER, VIEWS, fetch_and_build
+from .dashboard import (
+    DEFAULT_ITEMS,
+    DEFAULT_MATCHES,
+    DEFAULT_PER,
+    MAX_ITEMS,
+    MAX_MATCHES,
+    MAX_PER,
+    MIN_ITEMS,
+    MIN_MATCHES,
+    MIN_PER,
+    MODES,
+    VIEWS,
+    fetch_and_build,
+)
 
 COMMAND = f"{DOMAIN}/dashboard"
 CACHE_KEY = f"{DOMAIN}_dashboard_cache"
@@ -57,6 +70,10 @@ def describe(err: GroceryTrackerError) -> tuple[str, str]:
         vol.Required("type"): COMMAND,
         vol.Optional("view", default="auto"): vol.In(VIEWS),
         vol.Optional("per", default=DEFAULT_PER): vol.All(vol.Coerce(int), vol.Range(min=MIN_PER, max=MAX_PER)),
+        vol.Optional("matches", default=DEFAULT_MATCHES): vol.All(vol.Coerce(int), vol.Range(min=MIN_MATCHES, max=MAX_MATCHES)),
+        vol.Optional("mode", default="stores"): vol.In(MODES),
+        vol.Optional("items", default=DEFAULT_ITEMS): vol.All(vol.Coerce(int), vol.Range(min=MIN_ITEMS, max=MAX_ITEMS)),
+        vol.Optional("history", default=True): bool,
         vol.Optional("entry_id"): str,
     }
 )
@@ -67,14 +84,16 @@ async def ws_dashboard(hass: HomeAssistant, connection: websocket_api.ActiveConn
         connection.send_error(msg["id"], "not_found", "Grocery Tracker is not set up in Home Assistant, or is still starting.")
         return
     coordinator = entry.runtime_data
-    key = (entry.entry_id, msg["view"], msg["per"])
+    key = (entry.entry_id, msg["view"], msg["per"], msg["matches"], msg["mode"], msg["items"], msg["history"])
     cache: dict[Any, Any] = hass.data.setdefault(CACHE_KEY, {})
     slot = cache.setdefault(key, {"at": 0.0, "data": None, "lock": asyncio.Lock()})
     try:
         async with slot["lock"]:                                   # two cards asking at once make one request to the app
             if slot["data"] is None or time.monotonic() - slot["at"] > DASHBOARD_CACHE_SECONDS:
                 stores = models.stores(coordinator.data or {})
-                slot["data"] = await fetch_and_build(coordinator.client, stores, msg["view"], msg["per"])
+                slot["data"] = await fetch_and_build(
+                    coordinator.client, stores, msg["view"], msg["per"], matches=msg["matches"], mode=msg["mode"], items=msg["items"], history=msg["history"]
+                )
                 slot["data"]["version"] = (coordinator.data or {}).get("version")
                 slot["at"] = time.monotonic()
             result = slot["data"]

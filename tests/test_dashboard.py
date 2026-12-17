@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,6 +35,11 @@ def store(key, name, site, products=10):
     return {"key": key, "name": name, "site": site, "products": products}
 
 
+def history(*prices, start=1):
+    """The app's /tracked/<id>/history answer: one row for each week, newest first."""
+    return {"id": "x", "label": "x", "weeks_seen": len(prices), "history": [{"release": f"2026-12-{start + n * 7:02d}", "lowest_price": p, "complete": True} for n, p in reversed(list(enumerate(prices)))]}
+
+
 # ---- cleaning what came from a web page ----
 def test_text_is_one_short_line():
     assert dashboard.text("Line one\nline two\ttab\x00\x07 end") == "Line one line two tab end"
@@ -46,10 +52,7 @@ def test_text_is_not_turned_into_html_or_changed_beyond_whitespace():
     assert dashboard.text(nasty, 200) == nasty                     # the card draws text as text, so nothing here needs escaping
 
 
-@pytest.mark.parametrize(
-    "value",
-    ["https://img.example/a.png", "https://img.example/a.png?x=1&y=2", " https://img.example/a.png "],
-)
+@pytest.mark.parametrize("value", ["https://img.example/a.png", "https://img.example/a.png?x=1&y=2", " https://img.example/a.png "])
 def test_https_addresses_are_kept(value):
     assert dashboard.https(value) == value.strip()
 
@@ -87,7 +90,8 @@ def test_a_product_that_can_be_bought():
 def test_a_tile_carries_what_the_card_draws_and_nothing_else():
     made = dashboard.tile(row(size="2L", was_price=4.5, unit_price="$1.50 per L", on_special=True, image_box=[500, 250, 750, 500], read_by="ai", catalogue_page=12))
     assert made == {"name": "Milk 2L", "size": "2L", "price": 3.0, "was_price": 4.5, "unit_price": "$1.50 per L", "store": "Coles", "image": "https://img.example/Milk-2L.png",
-                    "box": [500, 250, 750, 500], "url": "https://shop.example/p/Milk-2L", "special": True, "under_target": False, "drop": False, "target": None, "ai": True, "page": 12}
+                    "box": [500, 250, 750, 500], "url": "https://shop.example/p/Milk-2L", "special": True, "under_target": False, "drop": False, "target": None, "sold_out": False,
+                    "ai": True, "page": 12}
 
 
 def test_a_was_price_that_is_not_above_the_price_is_dropped():
@@ -149,7 +153,7 @@ def test_the_cheapest_in_each_store_group_in_order_with_duplicates_and_unbuyable
         "p3": [row("Milk 2L", 2.8, store="p3", store_name="Woolworths AI"), row("Honey", 6.0, store="p3", store_name="Woolworths AI")],
     }
     sections = dashboard.stores_sections(stores, products, 3)
-    assert [(s["title"], s["meta"], s["count"]) for s in sections] == [("Coles", "40 items", 40), ("Woolworths", "42 items", 42)]
+    assert [(s["title"], s["meta"], s["count"], s["kind"]) for s in sections] == [("Coles", "40 items", 40, "store"), ("Woolworths", "42 items", 42, "store")]
     assert [t["name"] for t in sections[0]["products"]] == ["Apple Pack", "Bread", "Rice"]            # cheapest first; sold out and free are not shown
     assert [t["name"] for t in sections[1]["products"]] == ["Milk 2L", "Tea", "Honey"]                  # Milk 2L at the same price from both profiles is shown once
 
@@ -164,41 +168,163 @@ def test_equal_prices_are_ordered_by_name():
     assert [t["name"] for t in sections[0]["products"]] == ["apple", "Mango", "Zebra"]
 
 
+# ---- one tracked item as a section ----
+def mouthwash(**extra):
+    """The tracking page's "mouthwash": 52 matches, and the app's cheapest product at each of three stores."""
+    best = [row("Listerine 100ml", 2.99, store="cw", store_name="Chemist Warehouse - Mouth Wash", on_special=True, was_price=4.5),
+            row("Colgate Plax 250ml", 4.00, store="coles", store_name="Coles"), row("Aldi Mouthwash 500ml", 4.49, store="aldi", store_name="Aldi")]
+    matches = best[:1] + [row(f"Chemist Rinse {n}", 3.0 + n / 10, store="cw", store_name="Chemist Warehouse - Mouth Wash") for n in range(4)] + best[1:]
+    return item("mouthwash", matches, store_best=best, match_count=52, lowest_price=2.99, on_special=True, price_change=0.0, last_week_lowest=2.99, **extra)
+
+
+def test_a_tracked_item_is_a_section_with_its_name_its_matches_and_one_product_for_each_store_cheapest_first():
+    section = dashboard.item_section(mouthwash(), 6, "stores", [])
+    assert (section["id"], section["kind"], section["title"], section["meta"], section["count"], section["lowest"]) == ("mouthwash", "tracked", "mouthwash", "52 matches", 52, 2.99)
+    assert [(t["store"], t["price"]) for t in section["products"]] == [("Chemist Warehouse - Mouth Wash", 2.99), ("Coles", 4.0), ("Aldi", 4.49)]
+    assert section["more"] == 49                                                                  # 52 matches, 3 shown
+
+
+def test_each_product_says_whether_it_is_the_cheapest_and_how_much_more_the_others_cost():
+    products = dashboard.item_section(mouthwash(), 6, "stores", [])["products"]
+    assert [(t["cheapest"], t["diff"]) for t in products] == [(True, None), (False, 1.01), (False, 1.5)]
+    tie = item("tea", [row("A", 2.0, store="a", store_name="A"), row("B", 2.0, store="b", store_name="B")], lowest_price=2.0)
+    assert [(t["cheapest"], t["diff"]) for t in dashboard.item_section(tie, 6, "stores", [])["products"]] == [(True, None), (True, None)]      # a tie: both are the cheapest
+
+
+def test_the_number_of_products_for_each_item_is_the_limit_asked_for_and_the_cheapest_stay():
+    section = dashboard.item_section(mouthwash(), 2, "stores", [])
+    assert [t["store"] for t in section["products"]] == ["Chemist Warehouse - Mouth Wash", "Coles"]
+    assert section["more"] == 50
+    assert len(dashboard.item_section(mouthwash(), 1, "stores", [])["products"]) == 1
+
+
+def test_the_cheapest_mode_is_simply_the_cheapest_matches_even_from_one_store():
+    section = dashboard.item_section(mouthwash(), 4, "cheapest", [])
+    assert [(t["store"], t["price"]) for t in section["products"]] == [("Chemist Warehouse - Mouth Wash", 2.99), ("Chemist Warehouse - Mouth Wash", 3.0),
+                                                                       ("Chemist Warehouse - Mouth Wash", 3.1), ("Chemist Warehouse - Mouth Wash", 3.2)]
+    assert [t["diff"] for t in section["products"]] == [None, 0.01, 0.11, 0.21]
+
+
+def test_a_store_that_is_only_in_the_apps_per_store_list_is_there_with_its_photo_and_link():
+    """A keyword with many cheap matches at one store: the app's list of the cheapest matches stops after 25 and never reaches the other stores. Its per-store list does."""
+    cheap = [row(f"Coles Mix {n}", 1.0 + n / 100) for n in range(25)]
+    dear = row("Aldi Mix 1kg", 5.99, store="aldi", store_name="Aldi", image="https://img.example/aldi.png", url="https://shop.example/aldi")
+    mixed = item("mix", cheap, match_count=40, store_best=[cheap[0], dear], lowest_price=1.0, by_store=[])
+    products = dashboard.item_section(mixed, 6, "stores", [])["products"]
+    assert [(t["store"], t["price"], t["image"], t["url"]) for t in products] == [("Coles", 1.0, "https://img.example/Coles-Mix-0.png", "https://shop.example/p/Coles-Mix-0"),
+                                                                                  ("Aldi", 5.99, "https://img.example/aldi.png", "https://shop.example/aldi")]
+
+
+def test_without_the_apps_per_store_list_it_is_worked_out_from_the_matches_it_did_send():
+    old = mouthwash()
+    old.pop("store_best")
+    section = dashboard.item_section(old, 6, "stores", [])
+    assert [(t["store"], t["name"]) for t in section["products"]] == [("Chemist Warehouse - Mouth Wash", "Listerine 100ml"), ("Coles", "Colgate Plax 250ml"), ("Aldi", "Aldi Mouthwash 500ml")]
+    assert all(t["image"] for t in section["products"])
+
+
+def test_a_store_that_only_the_by_store_prices_know_is_still_there_with_a_price_and_no_photo():
+    old = item("mix", [row(f"Mix {n}", 1.0 + n / 100, store="coles", store_name="Coles") for n in range(25)], match_count=40, lowest_price=1.0,
+               by_store=[{"store": "coles", "store_name": "Coles", "lowest_price": 1.0}, {"store": "aldi", "store_name": "Aldi", "lowest_price": 5.99, "name": "Aldi Mix 1kg", "unit_price": "$14.98 per 1 kg",
+                                                                                                "on_special": True}])
+    products = dashboard.item_section(old, 6, "stores", [])["products"]
+    assert [(t["store"], t["price"], t["name"]) for t in products] == [("Coles", 1.0, "Mix 0"), ("Aldi", 5.99, "Aldi Mix 1kg")]
+    assert (products[1]["image"], products[1]["url"], products[1]["unit_price"], products[1]["special"]) == (None, None, "$14.98 per 1 kg", True)
+
+
+def test_a_product_that_is_sold_out_is_still_shown_in_the_tracked_view_and_marked():
+    section = dashboard.item_section(item("milk", [row("Milk", 2.0, available=False)], lowest_price=2.0, store_best=[row("Milk", 2.0, available=False)]), 6, "stores", [])
+    assert [(t["name"], t["sold_out"]) for t in section["products"]] == [("Milk", True)]
+
+
+def test_a_section_says_what_is_special_and_under_target_about_the_item():
+    section = dashboard.item_section(item("milk", [row()], on_special=True, below_target=True, target_price=3.5), 6, "stores", [])
+    assert (section["special"], section["under_target"], section["target"]) == (True, True, 3.5)
+    plain = dashboard.item_section(item("milk"), 6, "stores", [])
+    assert (plain["special"], plain["under_target"], plain["target"]) == (False, False, None)
+
+
+def test_one_match_is_a_match_not_matches():
+    assert dashboard.item_section(item("milk", [row()], match_count=1), 6, "stores", [])["meta"] == "1 match"
+    assert dashboard.item_section(item("milk", [row()], match_count=None), 6, "stores", [])["meta"] == "1 match"            # counted from the matches when the app does not say
+
+
+# ---- what changed since last week ----
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [({"price_change": -0.15, "last_week_lowest": 1.65}, {"kind": "down", "amount": 0.15, "was": 1.65}),
+     ({"price_change": 0.49, "last_week_lowest": 3.0}, {"kind": "up", "amount": 0.49, "was": 3.0}),
+     ({"price_change": 0.0, "last_week_lowest": 2.99}, {"kind": "same", "amount": None, "was": 2.99}),
+     ({"price_change": 0.001, "last_week_lowest": 2.99}, {"kind": "same", "amount": None, "was": 2.99}),
+     ({"new_this_week": True, "price_change": None}, {"kind": "new", "amount": None, "was": None}),
+     ({"price_change": None, "last_week_lowest": None}, None), ({"price_change": -1.0, "last_week_lowest": None}, None), ({"price_change": "x", "last_week_lowest": 2.0}, None)],
+)
+def test_the_change_since_last_week_as_the_tracking_page_says_it(fields, expected):
+    assert dashboard.change_of(item("milk", **fields)) == expected
+
+
+# ---- the history ----
+def test_the_history_is_the_last_weeks_lowest_prices_oldest_first():
+    assert dashboard.history_points(history(3.0, 2.8, 2.5, 2.9)) == [3.0, 2.8, 2.5, 2.9]
+    shuffled = {"history": [{"release": "2026-12-09", "lowest_price": 2.0}, {"release": "2026-12-23", "lowest_price": 4.0}, {"release": "2026-12-16", "lowest_price": 3.0}]}
+    assert dashboard.history_points(shuffled) == [2.0, 3.0, 4.0]                                  # in date order whatever order it came in
+
+
+def test_only_the_last_eight_weeks_and_never_a_bad_price():
+    assert dashboard.history_points(history(*range(1, 13))) == [5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]
+    mixed = {"history": [{"release": f"2026-12-{n:02d}", "lowest_price": p} for n, p in ((1, 2.0), (2, None), (3, "x"), (4, 0), (5, 3.0), (6, True), (7, 4.0))]}
+    assert dashboard.history_points(mixed) == [2.0, 3.0, 4.0]
+
+
+@pytest.mark.parametrize("response", [None, {}, {"history": None}, {"history": "x"}, {"history": [1, "a", None]}, history(2.0), history(), {"history": [{"release": "2026-12-01", "lowest_price": 2.0}, {}]}])
+def test_less_than_two_weeks_or_nonsense_is_no_history(response):
+    assert dashboard.history_points(response) == []
+
+
 # ---- the tracked view ----
-def test_tracked_items_are_their_cheapest_match_most_interesting_first():
-    cheap = row("Milk Cheap", 2.0, store_name="Aldi", on_special=True)
-    dear = row("Milk Dear", 3.0, store_name="Coles")
-    payload = {"tracked": [
+def tracked_payload():
+    return {"tracked": [
         item("bread", [row("Bread", 4.0)], on_special=True),
-        item("milk", [cheap, dear], on_special=True, below_target=True, target_price=2.5),
-        item("eggs", [row("Eggs", 5.0)], price_change=-0.5),
+        mouthwash(),
+        item("eggs", [row("Eggs", 5.0)], price_change=-0.5, last_week_lowest=5.5),
+        item("milk", [row("Milk Cheap", 2.0, store_name="Aldi", store="aldi")], on_special=True, below_target=True, target_price=2.5),
         item("tea", [row("Tea", 3.0)]),
         item("caviar", [], seen=False),
     ]}
-    sections, not_seen, counts, total = dashboard.tracked_section(payload)
-    (section,) = sections
-    assert [(t["label"], t["name"]) for t in section["products"]] == [("milk", "Milk Cheap"), ("eggs", "Eggs"), ("bread", "Bread"), ("tea", "Tea")]
-    first = section["products"][0]
-    assert (first["price"], first["store"], first["under_target"], first["special"], first["target"]) == (2.0, "Aldi", True, True, 2.5)
-    assert section["products"][1]["drop"] is True
-    assert (not_seen, total, counts) == (["caviar"], 5, {"tracked": 5, "seen": 4, "on_special": 2, "under_target": 1})
+
+
+def test_tracked_items_come_in_the_order_of_the_tracking_page():
+    sections, not_seen, counts, hidden = dashboard.tracked_sections(tracked_payload(), 6, "stores", 10)
+    assert [s["title"] for s in sections] == ["milk", "eggs", "bread", "mouthwash", "tea"]         # under target, a price drop, specials (A to Z), then the rest
+    assert (not_seen, hidden, counts) == (["caviar"], 0, {"tracked": 6, "seen": 5, "on_special": 3, "under_target": 1})
+
+
+def test_only_as_many_items_as_asked_are_drawn_and_it_says_how_many_are_not():
+    sections, _, counts, hidden = dashboard.tracked_sections(tracked_payload(), 6, "stores", 2)
+    assert ([s["title"] for s in sections], hidden, counts["seen"]) == (["milk", "eggs"], 3, 5)
+    assert len(dashboard.tracked_sections(tracked_payload(), 6, "stores", 999)[0]) == 5          # and the number is kept in range
+    assert len(dashboard.tracked_sections(tracked_payload(), 6, "stores", 0)[0]) == 1
 
 
 def test_an_item_seen_but_with_nothing_to_show_counts_as_not_seen():
-    sections, not_seen, counts, _ = dashboard.tracked_section({"tracked": [item("odd", [], seen=True), item("milk")]})
-    assert ([t["label"] for t in sections[0]["products"]], not_seen, counts["seen"]) == (["milk"], ["odd"], 1)
+    sections, not_seen, counts, _ = dashboard.tracked_sections({"tracked": [item("odd", [], seen=True), item("milk")]}, 6, "stores", 10)
+    assert ([s["title"] for s in sections], not_seen, counts["seen"]) == (["milk"], ["odd"], 1)
 
 
-def test_no_more_tracked_items_are_shown_than_the_limit():
-    payload = {"tracked": [item(f"item{n:02d}", [row(f"P{n}", 1 + n)]) for n in range(dashboard.TRACKED_MAX + 8)]}
-    sections, _, counts, _ = dashboard.tracked_section(payload)
-    assert len(sections[0]["products"]) == dashboard.TRACKED_MAX
-    assert counts["seen"] == dashboard.TRACKED_MAX + 8
+def test_a_section_gets_the_history_of_its_own_item_and_none_for_the_others():
+    sections, *_ = dashboard.tracked_sections(tracked_payload(), 6, "stores", 10, {"milk": [3.0, 2.5, 2.0], "bread": [4.0, 4.0]})
+    assert {s["id"]: s["history"] for s in sections} == {"milk": [3.0, 2.5, 2.0], "eggs": [], "bread": [4.0, 4.0], "mouthwash": [], "tea": []}
 
 
 @pytest.mark.parametrize("payload", [None, {}, {"tracked": None}, {"tracked": "x"}, {"tracked": [1, "a", None, {}]}])
 def test_nonsense_from_the_app_gives_nothing_not_an_error(payload):
-    assert dashboard.tracked_section(payload or {})[:1] == ([],)
+    assert dashboard.tracked_sections(payload, 6, "stores", 10)[0] == []
+
+
+def test_a_mode_that_is_not_known_is_the_default_and_the_limits_are_kept_in_range():
+    assert dashboard.item_section(mouthwash(), 6, "stores", [])["products"] == dashboard.tracked_sections({"tracked": [mouthwash()]}, 6, "nonsense", 10)[0][0]["products"]
+    assert len(dashboard.tracked_sections({"tracked": [mouthwash()]}, 99, "stores", 10)[0][0]["products"]) == 3          # only three stores have it
+    assert len(dashboard.tracked_sections({"tracked": [mouthwash()]}, 0, "cheapest", 10)[0][0]["products"]) == 1
 
 
 # ---- the answer ----
@@ -222,12 +348,13 @@ def test_the_empty_reasons_are_stable_codes():
     assert dashboard.build("stores", None, {"coles": [row()]}, stores, 6, NOW)["empty"] is None
 
 
-def test_the_answer_is_plain_json_with_a_title_and_a_time():
-    out = dashboard.build("tracked", {"tracked": [item("milk")]}, {}, [], 6, NOW)
-    assert (out["title"], out["updated"]) == ("Your tracked items", "2026-12-16T22:40:00+00:00")
+def test_the_answer_is_plain_json_with_a_title_a_time_and_the_items_left_out():
+    out = dashboard.build("tracked", tracked_payload(), {}, [], 6, NOW, items=2, histories={"milk": [3.0, 2.0]})
+    assert (out["title"], out["updated"], out["more_items"]) == ("Your tracked items", "2026-12-16T22:40:00+00:00", 3)
     json.dumps(out, allow_nan=False)
+    assert out["sections"][0]["history"] == [3.0, 2.0]
     out = dashboard.build("stores", None, {"coles": [row()]}, [store("coles", "Coles", "coles.com.au")], 6, NOW)
-    assert out["title"] == "The cheapest at each store"
+    assert (out["title"], out["more_items"]) == ("The cheapest at each store", 0)
 
 
 def test_not_seen_is_cut_to_twelve_and_says_how_many_more():
@@ -245,9 +372,10 @@ def test_the_number_in_each_store_is_kept_within_its_range():
 
 # ---- what is asked of the app ----
 class FakeClient:
-    def __init__(self, tracked, products):
-        self._tracked, self._products = tracked, products
+    def __init__(self, tracked, products, histories=None, fail=()):
+        self._tracked, self._products, self._histories, self._fail = tracked, products, histories or {}, set(fail)
         self.calls = []
+        self.running = self.peak = 0
 
     async def tracked_full(self):
         self.calls.append(("tracked",))
@@ -258,34 +386,75 @@ class FakeClient:
         await asyncio.sleep(0)
         return self._products.get(store, [])
 
+    async def history(self, item_id):
+        self.calls.append(("history", item_id))
+        self.running += 1
+        self.peak = max(self.peak, self.running)
+        try:
+            await asyncio.sleep(0.01)
+            if item_id in self._fail:
+                raise RuntimeError("boom")
+            return self._histories.get(item_id, {})
+        finally:
+            self.running -= 1
+
 
 STORES = [store("coles", "Coles", "coles.com.au", 40), store("p1", "Woolworths - CAT", "woolworths.com.au", 30)]
 PRODUCTS = {"coles": [row("Bread", 4.0)], "p1": [row("Milk 2L", 2.8, store="p1", store_name="Woolworths - CAT")]}
 
 
-def run(view, tracked, per=6):
-    client = FakeClient(tracked, PRODUCTS)
-    return asyncio.run(dashboard.fetch_and_build(client, STORES, view, per, NOW)), client.calls
+async def run(view, tracked, per=6, histories=None, fail=(), **options):
+    client = FakeClient(tracked, PRODUCTS, histories, fail)
+    return await dashboard.fetch_and_build(client, STORES, view, per, NOW, **options), client
 
 
-def test_the_tracked_view_makes_one_call():
-    out, calls = run("tracked", {"tracked": [item("milk")]})
-    assert (out["view"], calls) == ("tracked", [("tracked",)])
+async def test_the_tracked_view_asks_for_the_list_and_the_history_of_each_item_it_shows_and_no_more():
+    out, client = await run("tracked", tracked_payload(), histories={"milk": history(3.0, 2.5, 2.0)}, items=3)
+    assert out["view"] == "tracked"
+    assert client.calls[0] == ("tracked",)
+    assert sorted(c for c in client.calls[1:]) == [("history", "bread"), ("history", "eggs"), ("history", "milk")]               # the three shown, not the six tracked
+    assert out["sections"][0]["history"] == [3.0, 2.5, 2.0]
+    assert out["sections"][1]["history"] == []                                                                                     # an item with no history answer
 
 
-def test_the_stores_view_asks_each_store_and_never_for_the_tracking_list():
-    out, calls = run("stores", {"tracked": [item("milk")]}, per=6)
+async def test_history_is_asked_for_a_few_items_at_a_time_not_all_at_once():
+    payload = {"tracked": [item(f"item{n:02d}", [row(f"P{n}", 1 + n)]) for n in range(20)]}
+    out, client = await run("tracked", payload, items=20)
+    assert len([c for c in client.calls if c[0] == "history"]) == 20
+    assert client.peak == dashboard.HISTORY_PARALLEL
+
+
+async def test_a_history_that_fails_is_left_out_and_the_card_still_gets_everything_else():
+    out, client = await run("tracked", tracked_payload(), histories={"milk": history(3.0, 2.0), "eggs": history(5.0, 5.5)}, fail=("eggs", "tea"), items=10)
+    assert {s["id"]: s["history"] for s in out["sections"]}["milk"] == [3.0, 2.0]
+    assert {s["id"]: s["history"] for s in out["sections"]}["eggs"] == []
+    assert len(out["sections"]) == 5
+
+
+async def test_history_can_be_switched_off_and_then_is_never_asked_for():
+    out, client = await run("tracked", tracked_payload(), history=False)
+    assert client.calls == [("tracked",)]
+    assert all(s["history"] == [] for s in out["sections"])
+
+
+async def test_the_stores_view_asks_each_store_and_never_for_the_tracking_list_or_history():
+    out, client = await run("stores", tracked_payload(), per=6)
     assert out["view"] == "stores"
-    assert sorted(calls) == [("products", "coles", 32), ("products", "p1", 32)]
+    assert sorted(client.calls) == [("products", "coles", 32), ("products", "p1", 32)]
     assert [s["title"] for s in out["sections"]] == ["Coles", "Woolworths"]
 
 
-def test_auto_asks_for_the_stores_only_when_nothing_tracked_is_seen():
-    out, calls = run("auto", {"tracked": [item("milk")]})
-    assert (out["view"], calls) == ("tracked", [("tracked",)])
-    out, calls = run("auto", {"tracked": [item("caviar", [], seen=False)]})
+async def test_auto_asks_for_the_stores_only_when_nothing_tracked_is_seen():
+    out, client = await run("auto", {"tracked": [item("milk")]})
+    assert out["view"] == "tracked" and client.calls[0] == ("tracked",) and ("history", "milk") in client.calls and not [c for c in client.calls if c[0] == "products"]
+    out, client = await run("auto", {"tracked": [item("caviar", [], seen=False)]})
     assert out["view"] == "stores"
-    assert calls[0] == ("tracked",) and len(calls) == 3
+    assert client.calls[0] == ("tracked",) and len(client.calls) == 3 and not [c for c in client.calls if c[0] == "history"]
+
+
+async def test_the_options_reach_the_answer():
+    out, _ = await run("tracked", {"tracked": [mouthwash()]}, matches=2, mode="cheapest", items=1)
+    assert [t["price"] for t in out["sections"][0]["products"]] == [2.99, 3.0]
 
 
 @pytest.mark.parametrize(("per", "wanted"), [(1, 12), (6, 32), (12, 56), (99, 56), (0, 12)])
@@ -294,8 +463,8 @@ def test_how_many_are_asked_for_from_each_store(per, wanted):
     assert wanted <= dashboard.FETCH_MAX
 
 
-def test_an_unknown_view_means_auto():
-    out, _ = run("everything", {"tracked": [item("milk")]})
+async def test_an_unknown_view_means_auto():
+    out, _ = await run("everything", {"tracked": [item("milk")]})
     assert out["view"] == "tracked"
 
 
@@ -304,13 +473,16 @@ def test_the_card_version_is_the_manifest_version():
     assert json.loads((ROOT / "manifest.json").read_text())["version"] == const.CARD_VERSION
 
 
-def test_the_card_asks_for_the_command_the_integration_answers():
+def test_the_card_asks_for_the_command_the_integration_answers_with_the_options_it_accepts():
     source = (ROOT / "frontend" / "grocery-tracker-card.js").read_text()
     assert f"'{const.DOMAIN}/dashboard'" in source
     assert const.CARD_URL == "/grocery_tracker_static/grocery-tracker-card.js"
     assert f"const VERSION = '{const.CARD_VERSION}'" in source
+    for option in ("view", "per", "matches", "mode", "items", "history"):
+        assert re.search(rf"\b{option}\b", source[source.index("callWS"):source.index("callWS") + 400]), option
 
 
 def test_the_manifest_lists_what_the_card_needs():
     manifest = json.loads((ROOT / "manifest.json").read_text())
     assert {"frontend", "http", "websocket_api"} <= set(manifest["dependencies"])
+

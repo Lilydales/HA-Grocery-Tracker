@@ -34,7 +34,7 @@ DASHBOARD_CACHE_SECONDS = 60
 # The card is one file in this integration's frontend folder, served at CARD_URL and loaded by Home Assistant for every dashboard (see card.py). CARD_VERSION is added to
 # its address so a browser fetches the new file after an update. Keep it equal to the version in manifest.json (a test checks it).
 CARD_URL = f"/{DOMAIN}_static/grocery-tracker-card.js"
-CARD_VERSION = "0.2.0"
+CARD_VERSION = "0.3.0"
 
 
 def scan_interval(minutes: int | float) -> timedelta:

@@ -4,9 +4,9 @@
 
 A custom integration that shows your Grocery Tracker app in Home Assistant: this week's basket total, the cheapest store for your list, your tracked items and each store's collection status. It only reads from the app. It never changes anything in it.
 
-From 0.2.0 it also brings a **dashboard card** that shows your tracked items, or the cheapest products at each store, as photos with prices (see [Dashboard card](#dashboard-card)).
+From 0.2.0 it also brings a **dashboard card**. From 0.3.0 each tracked item is a row of photos and prices to compare, laid out like the app's Tracking page, with what changed since last week and a small price history (see [Dashboard card](#dashboard-card)).
 
-It needs **Grocery Tracker app 0.17.0 or later**. The dashboard card was written against app 0.38.0: an app that is too old to answer the card says so on the card.
+It needs **Grocery Tracker app 0.17.0 or later**. The dashboard card works with app 0.38.0 or later, and shows every store's cheapest product with its photo from app **0.39.0**: an older app sends only its 25 cheapest matches, so a store whose products are all dearer than those shows a price but no photo. An app that is too old to answer the card says so on the card.
 
 ## Install
 
@@ -50,10 +50,12 @@ Tracked items and stores appear when you add them in the app, and are removed fr
 
 The integration adds a card called **Grocery Tracker** to the dashboard card picker (**Edit dashboard → Add card → Grocery Tracker**). It shows:
 
-- **your tracked items**, each as its cheapest match this week with its photo, price, store and whether it is on special, under your target or has dropped in price, and which tracked items were not seen this week; or
+- **a section for each thing you track**, in the order of the app's Tracking page, as the app's keyword tracking works: a name such as *mouthwash* matches many products, so the card shows its **name and how many products match**, **what changed since last week** ("Down $0.15 from $1.65", "Up $0.49 from $3.00", "Same as last week", "New this week"), whether it is **on special** or **under your target**, a **small price history** (the lowest price in each of the last weeks, green when the last week was cheaper and red when it was dearer), and then a row of the products themselves; or
 - **the cheapest products at each store** (every profile of one website is one store), when none of your tracked items are on this week's lists, or when you ask for it.
 
-It is a row you can swipe sideways (with arrows on a computer) or a grid, and has an **Open Grocery Tracker** button that goes to the app. A product read from a catalogue page by the app's AI reader shows only its part of the page picture. A tap on a product opens its page at the store.
+A row is, by default, **the cheapest product at each store**, so you can compare: each is a photo with its price on it, the cheapest has a green outline, and under each is its store and how much more it costs than the cheapest ("+$1.40"). At the end of the row a tile counts the rest ("+18 more in the app"), which opens the app when its address is set. Choose **The cheapest overall** to see the cheapest few products instead, or switch the text under the photos off for just photos and prices.
+
+You swipe a row sideways (with arrows on a computer) or lay the products out as a grid, and there is an **Open Grocery Tracker** button that goes to the app. A product read from a catalogue page by the app's AI reader shows only its part of the page picture. A tap on a product opens its page at the store.
 
 **It needs no setup beyond the integration.** Home Assistant loads the card for every dashboard by itself. After updating, restart Home Assistant and reload your browser page (a hard refresh, Ctrl+F5, if the card does not appear in the picker). If the card is still missing, add it by hand: **Settings → Dashboards → ⋮ → Resources → Add resource**, address `/grocery_tracker_static/grocery-tracker-card.js`, type **JavaScript module**. The log says "The Grocery Tracker card could not be registered" when Home Assistant refused to load it by itself.
 
@@ -62,11 +64,16 @@ It is a row you can swipe sideways (with arrows on a computer) or a grid, and ha
 ```yaml
 type: custom:grocery-tracker-card
 view: auto            # auto = tracked items, else the cheapest at each store | tracked | stores
+matches: 6            # most products shown for each tracked item (1 to 12)
+match_mode: stores    # stores = the cheapest at each store, to compare | cheapest = the cheapest overall
+max_items: 10         # most tracked items shown (1 to 30), in the order of the app's Tracking page
 per: 6                # products in each store (1 to 12), for the stores view
 layout: scroll        # scroll = a row to swipe | grid
-columns: 3            # how many fit across (1 to 6); fewer on a narrow card
+columns: 4            # how many fit across (1 to 6); fewer on a narrow card
+captions: auto        # auto = the store and how much more it costs (names in the stores view) | names = the product name too | none = just photos and prices
+show_store: true      # the store name under a tracked product
+show_history: true    # the small price history line
 show_photos: true
-show_store: true
 show_header: true     # the title and the summary line
 title: ""             # empty uses "Your tracked items" or "The cheapest at each store"
 app_link: /local_grocery_tracker   # a path on Home Assistant, or a web address. Empty: no button
@@ -75,9 +82,11 @@ refresh_minutes: 30
 entry_id: ""          # only if you have set up more than one Grocery Tracker
 ```
 
+A setting from 0.2.0 that was `columns: 3` still works; the card now starts at 4 across for a new card.
+
 `app_link` is where the button goes. Open the app from Home Assistant's sidebar and copy the address after your Home Assistant's address (for example `/local_grocery_tracker` or `/hassio/ingress/local_grocery_tracker`) into it. A path stays inside Home Assistant; a web address opens in a new tab.
 
-**How it works.** A card in your browser cannot reach the app (its address only exists inside Home Assistant) and should not hold the app's token. So the card asks the integration, over Home Assistant's own signed-in connection, with the websocket command `grocery_tracker/dashboard`; the integration asks the app with the token it already has. The answer is kept for 60 seconds, so several cards share one request to the app. Nothing from the app is ever drawn as HTML: names, stores and notes are shown as text, and a picture or link is only used when it is a plain https address.
+**How it works.** A card in your browser cannot reach the app (its address only exists inside Home Assistant) and should not hold the app's token. So the card asks the integration, over Home Assistant's own signed-in connection, with the websocket command `grocery_tracker/dashboard`; the integration asks the app with the token it already has: your tracking list once, and the price history of each tracked item shown, four at a time (a history that cannot be read is simply left out). The answer is kept for 60 seconds, so several cards share one request to the app. Nothing from the app is ever drawn as HTML: names, stores and notes are shown as text, and a picture or link is only used when it is a plain https address.
 
 ## Options
 **⋮ → Configure** sets how often Home Assistant reads the app: 1 to 60 minutes, default 5. Prices change a few times a week, so there is rarely a reason to go faster. (The dashboard card has its own refresh time, 30 minutes to start with.)
@@ -128,6 +137,8 @@ Entity IDs follow your device and entity names, so check yours under **Settings 
 - **The card says "Update the Grocery Tracker integration".** The card file is newer than the integration Home Assistant is running. Restart Home Assistant after updating.
 - **The card is not in the picker.** Reload the browser page with Ctrl+F5, then see the manual resource step above.
 - **The card shows no photos.** The photo is the store's own picture, loaded by your browser. Check that **Show photos** is on and that the store's pictures open when you tap the product.
+- **A tracked item shows a price but no photo for one store.** The app you run is older than 0.39.0 and that store's cheapest product is not among the 25 cheapest matches it sends. Update the app.
+- **There is no price history line.** An item needs at least two weeks of saved prices, and **Show the price history line** has to be on.
 - **Reporting a bug.** Open **⋮ → Download diagnostics** on the integration and attach it. The token and address are removed.
 
 ## Developing
@@ -137,9 +148,9 @@ pytest
 ```
 The tests use a snapshot of real output from the app (`tests/fixtures/app_snapshot.json`).
 
-The card is one plain JavaScript file, `custom_components/grocery_tracker/frontend/grocery-tracker-card.js`, with no build step. Its browser tests need Playwright and a Chromium, so they only run when asked:
+The card is one plain JavaScript file, `custom_components/grocery_tracker/frontend/grocery-tracker-card.js`, with no build step. Its browser tests need Playwright and a Chromium, so they only run when asked, and without Home Assistant's pytest plugin (its cleanup check cannot share a thread with Playwright):
 ```
-GT_CARD_TESTS=1 pytest tests/card
+GT_CARD_TESTS=1 pytest tests/card -p no:homeassistant --noconftest
 ```
 
 Images in `brand/` are the Grocery Tracker icon. They are shown in Home Assistant 2026.3 and later, and ignored by older versions.
