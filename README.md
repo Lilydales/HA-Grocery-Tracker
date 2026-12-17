@@ -4,9 +4,9 @@
 
 A custom integration that shows your Grocery Tracker app in Home Assistant: this week's basket total, the cheapest store for your list, your tracked items and each store's collection status. It only reads from the app. It never changes anything in it.
 
-From 0.2.0 it also brings a **dashboard card**. From 0.3.0 each tracked item is a row of photos and prices to compare, laid out like the app's Tracking page, with what changed since last week and a small price history (see [Dashboard card](#dashboard-card)).
+From 0.2.0 it also brings a **dashboard card**. From 0.3.1 each tracked item is a quiet row of photos with their prices, so you see at a glance what is cheapest and where, and rest the mouse on a photo to see what it is (see [Dashboard card](#dashboard-card)).
 
-It needs **Grocery Tracker app 0.17.0 or later**. The dashboard card works with app 0.38.0 or later, and shows every store's cheapest product with its photo from app **0.39.0**: an older app sends only its 25 cheapest matches, so a store whose products are all dearer than those shows a price but no photo. An app that is too old to answer the card says so on the card.
+It needs **Grocery Tracker app 0.17.0 or later**. The dashboard card works with app 0.38.0 or later, and shows every store's cheapest product with its photo from app **0.39.0**: an older app sends only its 25 cheapest matches, so a store whose products are all dearer than those shows a price but no photo. How much each product's price moved since last week (the ▲ and ▼ on a photo) needs app **0.39.1**. An app that is too old to answer the card says so on the card.
 
 ## Install
 
@@ -50,10 +50,18 @@ Tracked items and stores appear when you add them in the app, and are removed fr
 
 The integration adds a card called **Grocery Tracker** to the dashboard card picker (**Edit dashboard → Add card → Grocery Tracker**). It shows:
 
-- **a section for each thing you track**, in the order of the app's Tracking page, as the app's keyword tracking works: a name such as *mouthwash* matches many products, so the card shows its **name and how many products match**, **what changed since last week** ("Down $0.15 from $1.65", "Up $0.49 from $3.00", "Same as last week", "New this week"), whether it is **on special** or **under your target**, a **small price history** (the lowest price in each of the last weeks, green when the last week was cheaper and red when it was dearer), and then a row of the products themselves; or
+- **a section for each thing you track**, in the order of the app's Tracking page. Tracking by keyword means a name such as *mix* matches many products, so a section is the name and **how many products match** ("mix · 21 matches"), and under it a row of those products. If you set a target price and an item is under it, that is said next to the name; nothing else is.
 - **the cheapest products at each store** (every profile of one website is one store), when none of your tracked items are on this week's lists, or when you ask for it.
 
-A row is, by default, **the cheapest product at each store**, so you can compare: each is a photo with its price on it, the cheapest has a green outline, and under each is its store and how much more it costs than the cheapest ("+$1.40"). At the end of the row a tile counts the rest ("+18 more in the app"), which opens the app when its address is set. Choose **The cheapest overall** to see the cheapest few products instead, or switch the text under the photos off for just photos and prices.
+**A photo, and its price on it.** Nothing else sits under a photo, so a row stays quiet and a lot of products fit. Rest the mouse on a photo to see its **name, the store and the was-price**. On the photo itself:
+
+- the **price** is at the bottom left (a green price and outline mark the cheapest in the row);
+- **how much more** another product costs than the cheapest ("+$1.40") is at the bottom right, in red;
+- **how its price moved since last week** is at the top left: "▼ $0.15" in green when it got cheaper, "▲ $0.49" in red when it got dearer, and nothing when it did not change (this needs app 0.39.1; an older app sends no last week's price, so there is nothing to show).
+
+**Which products are in a row.** By default the cheapest product at **every store** (so you can compare them), then the next cheapest, up to eight (`matches`), in price order. A keyword with 21 matches in three stores is a row of eight, not three. The last tile counts the rest ("+13 more in the app") and opens the app when its address is set. `match_mode` can be `stores` (one for each store only) or `cheapest` (the cheapest overall).
+
+**How big a photo is** is `tile_size` (small, medium or large). A wider card shows **more** photos across, not bigger ones.
 
 You swipe a row sideways (with arrows on a computer) or lay the products out as a grid, and there is an **Open Grocery Tracker** button that goes to the app. A product read from a catalogue page by the app's AI reader shows only its part of the page picture. A tap on a product opens its page at the store.
 
@@ -64,15 +72,14 @@ You swipe a row sideways (with arrows on a computer) or lay the products out as 
 ```yaml
 type: custom:grocery-tracker-card
 view: auto            # auto = tracked items, else the cheapest at each store | tracked | stores
-matches: 6            # most products shown for each tracked item (1 to 12)
-match_mode: stores    # stores = the cheapest at each store, to compare | cheapest = the cheapest overall
+match_mode: mixed     # mixed = the cheapest at each store, then the next cheapest | stores = one for each store | cheapest = the cheapest overall
+matches: 8            # most products shown for each tracked item (1 to 20)
 max_items: 10         # most tracked items shown (1 to 30), in the order of the app's Tracking page
 per: 6                # products in each store (1 to 12), for the stores view
 layout: scroll        # scroll = a row to swipe | grid
-columns: 4            # how many fit across (1 to 6); fewer on a narrow card
-captions: auto        # auto = the store and how much more it costs (names in the stores view) | names = the product name too | none = just photos and prices
-show_store: true      # the store name under a tracked product
-show_history: true    # the small price history line
+tile_size: medium     # small | medium | large: how big a photo is (a wider card shows more of them, not bigger ones)
+captions: none        # none = photos and prices only (the name shows on hover) | names = the product name under each photo
+show_store: true      # the store in what shows when you rest the mouse on a photo
 show_photos: true
 show_header: true     # the title and the summary line
 title: ""             # empty uses "Your tracked items" or "The cheapest at each store"
@@ -82,11 +89,11 @@ refresh_minutes: 30
 entry_id: ""          # only if you have set up more than one Grocery Tracker
 ```
 
-A setting from 0.2.0 that was `columns: 3` still works; the card now starts at 4 across for a new card.
+Settings of 0.3.0 and earlier still work. `columns` (how many across) is no longer used: the number across now follows the width of the card and `tile_size`. `show_history` is no longer used either, because the card no longer draws a price graph. `captions: auto` is the same as `none`. `match_mode: stores`, if you set it, stays as it was; a card that never set it now starts as `mixed`.
 
 `app_link` is where the button goes. Open the app from Home Assistant's sidebar and copy the address after your Home Assistant's address (for example `/local_grocery_tracker` or `/hassio/ingress/local_grocery_tracker`) into it. A path stays inside Home Assistant; a web address opens in a new tab.
 
-**How it works.** A card in your browser cannot reach the app (its address only exists inside Home Assistant) and should not hold the app's token. So the card asks the integration, over Home Assistant's own signed-in connection, with the websocket command `grocery_tracker/dashboard`; the integration asks the app with the token it already has: your tracking list once, and the price history of each tracked item shown, four at a time (a history that cannot be read is simply left out). The answer is kept for 60 seconds, so several cards share one request to the app. Nothing from the app is ever drawn as HTML: names, stores and notes are shown as text, and a picture or link is only used when it is a plain https address.
+**How it works.** A card in your browser cannot reach the app (its address only exists inside Home Assistant) and should not hold the app's token. So the card asks the integration, over Home Assistant's own signed-in connection, with the websocket command `grocery_tracker/dashboard`; the integration asks the app with the token it already has: your tracking list once (and one call for each store in the stores view). The answer is kept for 60 seconds, so several cards share one request to the app. The command can also ask for the price history of each tracked item (`history: true`), which the card no longer does. Nothing from the app is ever drawn as HTML: names, stores and notes are shown as text, and a picture or link is only used when it is a plain https address.
 
 ## Options
 **⋮ → Configure** sets how often Home Assistant reads the app: 1 to 60 minutes, default 5. Prices change a few times a week, so there is rarely a reason to go faster. (The dashboard card has its own refresh time, 30 minutes to start with.)
@@ -138,7 +145,9 @@ Entity IDs follow your device and entity names, so check yours under **Settings 
 - **The card is not in the picker.** Reload the browser page with Ctrl+F5, then see the manual resource step above.
 - **The card shows no photos.** The photo is the store's own picture, loaded by your browser. Check that **Show photos** is on and that the store's pictures open when you tap the product.
 - **A tracked item shows a price but no photo for one store.** The app you run is older than 0.39.0 and that store's cheapest product is not among the 25 cheapest matches it sends. Update the app.
-- **There is no price history line.** An item needs at least two weeks of saved prices, and **Show the price history line** has to be on.
+- **There is no ▲ or ▼ on any photo.** Either no price changed since last week, or the app is older than 0.39.1 and does not send last week's price. Update the app.
+- **The photos are too big or too small.** Change **Size of a photo** in the card's editor (`tile_size`).
+- **I cannot see a product's name.** Rest the mouse on its photo. A touch screen has no hover: turn **Text under each photo** on (`captions: names`), or tap the photo to open the product.
 - **Reporting a bug.** Open **⋮ → Download diagnostics** on the integration and attach it. The token and address are removed.
 
 ## Developing

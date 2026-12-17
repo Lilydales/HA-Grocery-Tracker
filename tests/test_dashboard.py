@@ -88,10 +88,25 @@ def test_a_product_that_can_be_bought():
 
 # ---- one product ----
 def test_a_tile_carries_what_the_card_draws_and_nothing_else():
-    made = dashboard.tile(row(size="2L", was_price=4.5, unit_price="$1.50 per L", on_special=True, image_box=[500, 250, 750, 500], read_by="ai", catalogue_page=12))
-    assert made == {"name": "Milk 2L", "size": "2L", "price": 3.0, "was_price": 4.5, "unit_price": "$1.50 per L", "store": "Coles", "image": "https://img.example/Milk-2L.png",
-                    "box": [500, 250, 750, 500], "url": "https://shop.example/p/Milk-2L", "special": True, "under_target": False, "drop": False, "target": None, "sold_out": False,
-                    "ai": True, "page": 12}
+    made = dashboard.tile(row(size="2L", was_price=4.5, prev_price=3.25, unit_price="$1.50 per L", on_special=True, image_box=[500, 250, 750, 500], read_by="ai", catalogue_page=12))
+    assert made == {"name": "Milk 2L", "size": "2L", "price": 3.0, "was_price": 4.5, "prev": 3.25, "moved": -0.25, "unit_price": "$1.50 per L", "store": "Coles",
+                    "image": "https://img.example/Milk-2L.png", "box": [500, 250, 750, 500], "url": "https://shop.example/p/Milk-2L", "special": True, "under_target": False,
+                    "drop": False, "target": None, "sold_out": False, "ai": True, "page": 12}
+
+
+@pytest.mark.parametrize(
+    ("price", "prev", "moved"),
+    [(3.0, 3.25, -0.25), (3.49, 3.0, 0.49), (3.0, 3.0, None), (3.0, 3.001, None), (1.5, 1.65, -0.15), (2.0, None, None), (2.0, 0, None), (2.0, "2.5", None), (2.0, True, None)],
+)
+def test_how_much_a_product_moved_since_last_week(price, prev, moved):
+    made = dashboard.tile(row(price=price, **({} if prev is None else {"prev_price": prev})))
+    assert made["moved"] == moved
+    assert made["prev"] == (dashboard.price(prev) if prev is not None else None)
+
+
+def test_an_app_that_does_not_send_last_weeks_price_gives_no_movement_and_nothing_breaks():
+    made = dashboard.tile(row())
+    assert (made["prev"], made["moved"]) == (None, None)
 
 
 def test_a_was_price_that_is_not_above_the_price_is_dropped():
@@ -177,6 +192,15 @@ def mouthwash(**extra):
     return item("mouthwash", matches, store_best=best, match_count=52, lowest_price=2.99, on_special=True, price_change=0.0, last_week_lowest=2.99, **extra)
 
 
+def mix(**extra):
+    """The tracking page's "mix": 21 matches, nearly all at Coles. Three stores have it, so a row of one for each store is a row of three."""
+    coles = [row(f"Coles Mix {n}", 1.5 + n / 10, prev_price=1.5 + n / 10) for n in range(18)]
+    woolworths = row("Woolworths Taco Mix", 2.9, store="w", store_name="Woolworths - CAT")
+    aldi = row("Aldi Fajita Mix", 5.99, store="a", store_name="Aldi")
+    matches = sorted(coles + [woolworths], key=lambda r: r["price"])
+    return item("mix", matches, store_best=[coles[0], woolworths, aldi], match_count=21, lowest_price=1.5, **extra)
+
+
 def test_a_tracked_item_is_a_section_with_its_name_its_matches_and_one_product_for_each_store_cheapest_first():
     section = dashboard.item_section(mouthwash(), 6, "stores", [])
     assert (section["id"], section["kind"], section["title"], section["meta"], section["count"], section["lowest"]) == ("mouthwash", "tracked", "mouthwash", "52 matches", 52, 2.99)
@@ -205,14 +229,59 @@ def test_the_cheapest_mode_is_simply_the_cheapest_matches_even_from_one_store():
     assert [t["diff"] for t in section["products"]] == [None, 0.01, 0.11, 0.21]
 
 
-def test_a_store_that_is_only_in_the_apps_per_store_list_is_there_with_its_photo_and_link():
-    """A keyword with many cheap matches at one store: the app's list of the cheapest matches stops after 25 and never reaches the other stores. Its per-store list does."""
-    cheap = [row(f"Coles Mix {n}", 1.0 + n / 100) for n in range(25)]
-    dear = row("Aldi Mix 1kg", 5.99, store="aldi", store_name="Aldi", image="https://img.example/aldi.png", url="https://shop.example/aldi")
-    mixed = item("mix", cheap, match_count=40, store_best=[cheap[0], dear], lowest_price=1.0, by_store=[])
-    products = dashboard.item_section(mixed, 6, "stores", [])["products"]
-    assert [(t["store"], t["price"], t["image"], t["url"]) for t in products] == [("Coles", 1.0, "https://img.example/Coles-Mix-0.png", "https://shop.example/p/Coles-Mix-0"),
-                                                                                  ("Aldi", 5.99, "https://img.example/aldi.png", "https://shop.example/aldi")]
+# ---- the mixed row: every store, then the next cheapest ----
+def test_the_default_is_mixed_and_it_is_a_known_mode():
+    assert dashboard.DEFAULT_MODE == "mixed" and dashboard.MODES == ("mixed", "stores", "cheapest")
+    assert dashboard.DEFAULT_MATCHES == 8
+
+
+def test_a_keyword_with_21_matches_in_3_stores_is_a_row_of_eight_not_three():
+    section = dashboard.item_section(mix(), 8, "mixed", [])
+    prices = [t["price"] for t in section["products"]]
+    assert len(prices) == 8 and prices == sorted(prices)                                          # in price order
+    stores = {t["store"] for t in section["products"]}
+    assert stores == {"Coles", "Woolworths - CAT", "Aldi"}                                         # and every store is in it, even Aldi at $5.99
+    assert section["more"] == 13                                                                    # 21 matches, 8 shown
+    assert [t["cheapest"] for t in section["products"]].count(True) == 1
+
+
+def test_every_store_is_in_the_row_even_when_the_stores_cheapest_is_dearer_than_the_cheapest_few():
+    best = {t["store"]: t for t in dashboard.item_section(mix(), 4, "mixed", [])["products"]}
+    assert "Aldi" in best and best["Aldi"]["price"] == 5.99
+
+
+def test_when_there_are_more_stores_than_places_in_the_row_it_is_the_cheapest_stores():
+    many = item("x", [row(f"P{n}", 1 + n, store=f"s{n}", store_name=f"Store {n}") for n in range(6)], store_best=[row(f"P{n}", 1 + n, store=f"s{n}", store_name=f"Store {n}") for n in range(6)],
+                match_count=6, lowest_price=1.0)
+    assert [t["store"] for t in dashboard.item_section(many, 3, "mixed", [])["products"]] == ["Store 0", "Store 1", "Store 2"]
+
+
+def test_a_product_in_both_the_per_store_list_and_the_matches_is_shown_once():
+    section = dashboard.item_section(mix(), 20, "mixed", [])
+    names = [t["name"] for t in section["products"]]
+    assert len(names) == len(set(names)) == 20
+
+
+def test_a_row_is_not_longer_than_the_products_there_are():
+    section = dashboard.item_section(item("tea", [row("Tea", 3.0)], store_best=[row("Tea", 3.0)], match_count=1), 8, "mixed", [])
+    assert len(section["products"]) == 1 and section["more"] == 0
+
+
+def test_mixed_works_with_an_app_that_has_no_per_store_list():
+    old = mix()
+    old.pop("store_best")
+    old["by_store"] = [{"store": "a", "store_name": "Aldi", "lowest_price": 5.99, "name": "Aldi Fajita Mix"}]
+    products = dashboard.item_section(old, 5, "mixed", [])["products"]
+    assert "Aldi" in {t["store"] for t in products}                                                # from the by-store prices: a price and no photo
+    assert [t["image"] is None for t in products if t["store"] == "Aldi"] == [True]
+    assert len(products) == 5
+
+
+def test_the_products_in_a_row_carry_how_much_each_moved_since_last_week():
+    rows = [row("Up", 3.49, prev_price=3.0), row("Down", 1.5, prev_price=1.65, store="b", store_name="B"), row("Same", 2.0, prev_price=2.0, store="c", store_name="C"),
+            row("Unknown", 2.5, store="d", store_name="D")]
+    section = dashboard.item_section(item("x", rows, store_best=rows, match_count=4, lowest_price=1.5), 8, "mixed", [])
+    assert {t["name"]: t["moved"] for t in section["products"]} == {"Up": 0.49, "Down": -0.15, "Same": None, "Unknown": None}
 
 
 def test_without_the_apps_per_store_list_it_is_worked_out_from_the_matches_it_did_send():
@@ -232,6 +301,16 @@ def test_a_store_that_only_the_by_store_prices_know_is_still_there_with_a_price_
     assert (products[1]["image"], products[1]["url"], products[1]["unit_price"], products[1]["special"]) == (None, None, "$14.98 per 1 kg", True)
 
 
+def test_a_store_that_is_only_in_the_apps_per_store_list_is_there_with_its_photo_and_link():
+    """A keyword with many cheap matches at one store: the app's list of the cheapest matches stops after 25 and never reaches the other stores. Its per-store list does."""
+    cheap = [row(f"Coles Mix {n}", 1.0 + n / 100) for n in range(25)]
+    dear = row("Aldi Mix 1kg", 5.99, store="aldi", store_name="Aldi", image="https://img.example/aldi.png", url="https://shop.example/aldi")
+    mixed = item("mix", cheap, match_count=40, store_best=[cheap[0], dear], lowest_price=1.0, by_store=[])
+    products = dashboard.item_section(mixed, 6, "stores", [])["products"]
+    assert [(t["store"], t["price"], t["image"], t["url"]) for t in products] == [("Coles", 1.0, "https://img.example/Coles-Mix-0.png", "https://shop.example/p/Coles-Mix-0"),
+                                                                                  ("Aldi", 5.99, "https://img.example/aldi.png", "https://shop.example/aldi")]
+
+
 def test_a_product_that_is_sold_out_is_still_shown_in_the_tracked_view_and_marked():
     section = dashboard.item_section(item("milk", [row("Milk", 2.0, available=False)], lowest_price=2.0, store_best=[row("Milk", 2.0, available=False)]), 6, "stores", [])
     assert [(t["name"], t["sold_out"]) for t in section["products"]] == [("Milk", True)]
@@ -249,7 +328,7 @@ def test_one_match_is_a_match_not_matches():
     assert dashboard.item_section(item("milk", [row()], match_count=None), 6, "stores", [])["meta"] == "1 match"            # counted from the matches when the app does not say
 
 
-# ---- what changed since last week ----
+# ---- what changed since last week (the item as a whole, as the Tracking page says it) ----
 @pytest.mark.parametrize(
     ("fields", "expected"),
     [({"price_change": -0.15, "last_week_lowest": 1.65}, {"kind": "down", "amount": 0.15, "was": 1.65}),
@@ -263,7 +342,7 @@ def test_the_change_since_last_week_as_the_tracking_page_says_it(fields, expecte
     assert dashboard.change_of(item("milk", **fields)) == expected
 
 
-# ---- the history ----
+# ---- the history (asked for only when a card wants it) ----
 def test_the_history_is_the_last_weeks_lowest_prices_oldest_first():
     assert dashboard.history_points(history(3.0, 2.8, 2.5, 2.9)) == [3.0, 2.8, 2.5, 2.9]
     shuffled = {"history": [{"release": "2026-12-09", "lowest_price": 2.0}, {"release": "2026-12-23", "lowest_price": 4.0}, {"release": "2026-12-16", "lowest_price": 3.0}]}
@@ -322,9 +401,10 @@ def test_nonsense_from_the_app_gives_nothing_not_an_error(payload):
 
 
 def test_a_mode_that_is_not_known_is_the_default_and_the_limits_are_kept_in_range():
-    assert dashboard.item_section(mouthwash(), 6, "stores", [])["products"] == dashboard.tracked_sections({"tracked": [mouthwash()]}, 6, "nonsense", 10)[0][0]["products"]
+    assert dashboard.item_section(mouthwash(), 6, "mixed", [])["products"] == dashboard.tracked_sections({"tracked": [mouthwash()]}, 6, "nonsense", 10)[0][0]["products"]
     assert len(dashboard.tracked_sections({"tracked": [mouthwash()]}, 99, "stores", 10)[0][0]["products"]) == 3          # only three stores have it
     assert len(dashboard.tracked_sections({"tracked": [mouthwash()]}, 0, "cheapest", 10)[0][0]["products"]) == 1
+    assert len(dashboard.tracked_sections({"tracked": [mix()]}, 99, "mixed", 10)[0][0]["products"]) == dashboard.MAX_MATCHES
 
 
 # ---- the answer ----
@@ -408,9 +488,15 @@ async def run(view, tracked, per=6, histories=None, fail=(), **options):
     return await dashboard.fetch_and_build(client, STORES, view, per, NOW, **options), client
 
 
-async def test_the_tracked_view_asks_for_the_list_and_the_history_of_each_item_it_shows_and_no_more():
-    out, client = await run("tracked", tracked_payload(), histories={"milk": history(3.0, 2.5, 2.0)}, items=3)
+async def test_the_tracked_view_asks_for_the_list_only_and_not_for_any_history_unless_asked():
+    out, client = await run("tracked", tracked_payload(), items=3)
     assert out["view"] == "tracked"
+    assert client.calls == [("tracked",)]
+    assert all(s["history"] == [] for s in out["sections"])
+
+
+async def test_history_asked_for_is_one_call_for_each_item_it_shows_and_no_more():
+    out, client = await run("tracked", tracked_payload(), histories={"milk": history(3.0, 2.5, 2.0)}, items=3, history=True)
     assert client.calls[0] == ("tracked",)
     assert sorted(c for c in client.calls[1:]) == [("history", "bread"), ("history", "eggs"), ("history", "milk")]               # the three shown, not the six tracked
     assert out["sections"][0]["history"] == [3.0, 2.5, 2.0]
@@ -419,26 +505,20 @@ async def test_the_tracked_view_asks_for_the_list_and_the_history_of_each_item_i
 
 async def test_history_is_asked_for_a_few_items_at_a_time_not_all_at_once():
     payload = {"tracked": [item(f"item{n:02d}", [row(f"P{n}", 1 + n)]) for n in range(20)]}
-    out, client = await run("tracked", payload, items=20)
+    out, client = await run("tracked", payload, items=20, history=True)
     assert len([c for c in client.calls if c[0] == "history"]) == 20
     assert client.peak == dashboard.HISTORY_PARALLEL
 
 
 async def test_a_history_that_fails_is_left_out_and_the_card_still_gets_everything_else():
-    out, client = await run("tracked", tracked_payload(), histories={"milk": history(3.0, 2.0), "eggs": history(5.0, 5.5)}, fail=("eggs", "tea"), items=10)
+    out, client = await run("tracked", tracked_payload(), histories={"milk": history(3.0, 2.0), "eggs": history(5.0, 5.5)}, fail=("eggs", "tea"), items=10, history=True)
     assert {s["id"]: s["history"] for s in out["sections"]}["milk"] == [3.0, 2.0]
     assert {s["id"]: s["history"] for s in out["sections"]}["eggs"] == []
     assert len(out["sections"]) == 5
 
 
-async def test_history_can_be_switched_off_and_then_is_never_asked_for():
-    out, client = await run("tracked", tracked_payload(), history=False)
-    assert client.calls == [("tracked",)]
-    assert all(s["history"] == [] for s in out["sections"])
-
-
 async def test_the_stores_view_asks_each_store_and_never_for_the_tracking_list_or_history():
-    out, client = await run("stores", tracked_payload(), per=6)
+    out, client = await run("stores", tracked_payload(), per=6, history=True)
     assert out["view"] == "stores"
     assert sorted(client.calls) == [("products", "coles", 32), ("products", "p1", 32)]
     assert [s["title"] for s in out["sections"]] == ["Coles", "Woolworths"]
@@ -446,15 +526,17 @@ async def test_the_stores_view_asks_each_store_and_never_for_the_tracking_list_o
 
 async def test_auto_asks_for_the_stores_only_when_nothing_tracked_is_seen():
     out, client = await run("auto", {"tracked": [item("milk")]})
-    assert out["view"] == "tracked" and client.calls[0] == ("tracked",) and ("history", "milk") in client.calls and not [c for c in client.calls if c[0] == "products"]
+    assert out["view"] == "tracked" and client.calls == [("tracked",)]
     out, client = await run("auto", {"tracked": [item("caviar", [], seen=False)]})
     assert out["view"] == "stores"
-    assert client.calls[0] == ("tracked",) and len(client.calls) == 3 and not [c for c in client.calls if c[0] == "history"]
+    assert client.calls[0] == ("tracked",) and len(client.calls) == 3
 
 
-async def test_the_options_reach_the_answer():
+async def test_the_options_reach_the_answer_and_mixed_is_the_default():
     out, _ = await run("tracked", {"tracked": [mouthwash()]}, matches=2, mode="cheapest", items=1)
     assert [t["price"] for t in out["sections"][0]["products"]] == [2.99, 3.0]
+    out, _ = await run("tracked", {"tracked": [mix()]})
+    assert len(out["sections"][0]["products"]) == 8 and {t["store"] for t in out["sections"][0]["products"]} == {"Coles", "Woolworths - CAT", "Aldi"}
 
 
 @pytest.mark.parametrize(("per", "wanted"), [(1, 12), (6, 32), (12, 56), (99, 56), (0, 12)])
@@ -478,11 +560,20 @@ def test_the_card_asks_for_the_command_the_integration_answers_with_the_options_
     assert f"'{const.DOMAIN}/dashboard'" in source
     assert const.CARD_URL == "/grocery_tracker_static/grocery-tracker-card.js"
     assert f"const VERSION = '{const.CARD_VERSION}'" in source
-    for option in ("view", "per", "matches", "mode", "items", "history"):
-        assert re.search(rf"\b{option}\b", source[source.index("callWS"):source.index("callWS") + 400]), option
+    asked = source[source.index("callWS"):source.index("callWS") + 400]
+    for option in ("view", "per", "matches", "mode", "items"):
+        assert re.search(rf"\b{option}\b", asked), option
+    assert "history" not in asked                                                                  # the card draws no history, so it does not ask for one
+
+
+def test_the_card_and_the_integration_agree_on_the_modes_and_the_limits():
+    source = (ROOT / "frontend" / "grocery-tracker-card.js").read_text()
+    assert re.search(r"const MODES = \['mixed', 'stores', 'cheapest'\];", source)
+    assert f"matches: {dashboard.DEFAULT_MATCHES}," in source and f"match_mode: '{dashboard.DEFAULT_MODE}'" in source
+    for setting, high in (("matches", dashboard.MAX_MATCHES), ("max_items", dashboard.MAX_ITEMS), ("per", dashboard.MAX_PER)):
+        assert f"whole(c.{setting}, 1, {high}," in source, setting
 
 
 def test_the_manifest_lists_what_the_card_needs():
     manifest = json.loads((ROOT / "manifest.json").read_text())
     assert {"frontend", "http", "websocket_api"} <= set(manifest["dependencies"])
-

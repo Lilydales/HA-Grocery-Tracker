@@ -17,6 +17,7 @@ from .const import DASHBOARD_CACHE_SECONDS, DOMAIN, LOGGER
 from .dashboard import (
     DEFAULT_ITEMS,
     DEFAULT_MATCHES,
+    DEFAULT_MODE,
     DEFAULT_PER,
     MAX_ITEMS,
     MAX_MATCHES,
@@ -71,9 +72,9 @@ def describe(err: GroceryTrackerError) -> tuple[str, str]:
         vol.Optional("view", default="auto"): vol.In(VIEWS),
         vol.Optional("per", default=DEFAULT_PER): vol.All(vol.Coerce(int), vol.Range(min=MIN_PER, max=MAX_PER)),
         vol.Optional("matches", default=DEFAULT_MATCHES): vol.All(vol.Coerce(int), vol.Range(min=MIN_MATCHES, max=MAX_MATCHES)),
-        vol.Optional("mode", default="stores"): vol.In(MODES),
+        vol.Optional("mode", default=DEFAULT_MODE): vol.In(MODES),
         vol.Optional("items", default=DEFAULT_ITEMS): vol.All(vol.Coerce(int), vol.Range(min=MIN_ITEMS, max=MAX_ITEMS)),
-        vol.Optional("history", default=True): bool,
+        vol.Optional("history", default=False): bool,
         vol.Optional("entry_id"): str,
     }
 )

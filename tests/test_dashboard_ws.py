@@ -16,12 +16,14 @@ def row(name, price, store="coles", store_name="Coles", **extra):
             "url": f"https://shop.example/{name.lower()}", "image": f"https://img.example/{name.lower()}.png", **extra}
 
 
-def item(label, best, matches, **extra):
-    return {"id": label, "label": label, "seen": True, "matches": best, "store_best": best, "match_count": matches, "by_store": [], "on_special": False, "below_target": False,
+def item(label, best, count, **extra):
+    return {"id": label, "label": label, "seen": True, "matches": best, "store_best": best, "match_count": count, "by_store": [], "on_special": False, "below_target": False,
             "target_price": None, "lowest_price": best[0]["price"], "price_change": -0.5, "last_week_lowest": 4.0, "new_this_week": False, **extra}
 
 
-TRACKED = {"tracked": [item("mouthwash", [row("Listerine", 3.5, "cw", "Chemist Warehouse"), row("Colgate", 4.0)], 52), item("milk", [row("Milk", 2.0)], 9, price_change=0.0, last_week_lowest=2.0)],
+MOUTHWASH = [row("Listerine", 3.5, "cw", "Chemist Warehouse", prev_price=4.0), row("Colgate", 4.0)]
+TRACKED = {"tracked": [item("mouthwash", MOUTHWASH, 52, matches=MOUTHWASH + [row(f"Rinse {n}", 4.1 + n / 10, "cw", "Chemist Warehouse") for n in range(10)]),
+                       item("milk", [row("Milk", 2.0)], 9, price_change=0.0, last_week_lowest=2.0)],
            "summary": {"on_special": 0, "below_target": 0, "not_seen": 0}}
 PRODUCTS = {"products": [row("Milk 2L", 2.8), row("Tea Bags", 3.5, was_price=4.5, on_special=True)]}
 HISTORY = {"id": "mouthwash", "label": "mouthwash", "weeks_seen": 3, "history": [{"release": "2026-12-16", "lowest_price": 3.5}, {"release": "2026-12-09", "lowest_price": 4.0},
@@ -50,45 +52,41 @@ async def ask(hass_ws_client, hass, **fields):
     return await client.receive_json()
 
 
-async def test_the_tracked_view_is_a_section_for_each_item_with_its_change_and_history(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
+async def test_the_tracked_view_is_a_section_for_each_item_with_its_matches_and_a_row_of_products(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
     await start(hass, entry, aioclient_mock, snapshot_data)
     reply = await ask(hass_ws_client, hass, view="tracked")
     assert reply["success"]
     result = reply["result"]
     assert (result["view"], result["title"], result["version"]) == ("tracked", "Your tracked items", snapshot_data["status"]["version"])
     first = result["sections"][0]
-    assert (first["title"], first["meta"], first["change"]["kind"], first["history"]) == ("mouthwash", "52 matches", "down", [4.2, 4.0, 3.5])
-    assert [(t["store"], t["price"], t["cheapest"]) for t in first["products"]] == [("Chemist Warehouse", 3.5, True), ("Coles", 4.0, False)]
-    assert result["sections"][1]["change"]["kind"] == "same" and result["sections"][1]["history"] == []                   # milk has only one week of it
+    assert (first["title"], first["meta"], first["change"]["kind"]) == ("mouthwash", "52 matches", "down")
+    assert len(first["products"]) == 8                                                       # the default row is mixed: both stores, then the next cheapest
+    assert [(t["store"], t["price"]) for t in first["products"][:2]] == [("Chemist Warehouse", 3.5), ("Coles", 4.0)]
+    assert first["products"][0]["moved"] == -0.5 and first["products"][0]["cheapest"] is True and first["products"][1]["diff"] == 0.5
+    assert first["more"] == 44
 
 
-async def test_the_full_tracking_list_is_asked_for_and_one_history_for_each_item_shown(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
+async def test_the_full_tracking_list_is_asked_for_and_no_history_unless_it_is_asked_for(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
     await start(hass, entry, aioclient_mock, snapshot_data)
-    await ask(hass_ws_client, hass, view="tracked", items=1)
+    reply = await ask(hass_ws_client, hass, view="tracked")
     tracked = asked(aioclient_mock, "/tracked")
-    assert [c for c in tracked if c[1].path == "/api/v1/tracked"] and all("compact" not in c[1].query for c in tracked if c[1].path == "/api/v1/tracked")
-    assert [c[1].path for c in asked(aioclient_mock, "/history")] == ["/api/v1/tracked/mouthwash/history"]                  # the one item shown, not both
-    assert not asked(aioclient_mock, "/products")
+    assert len(tracked) == 1 and tracked[0][1].path == "/api/v1/tracked" and "compact" not in tracked[0][1].query
+    assert not asked(aioclient_mock, "/history") and not asked(aioclient_mock, "/products")
+    assert all(s["history"] == [] for s in reply["result"]["sections"])
 
 
-async def test_history_can_be_switched_off(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
+async def test_history_asked_for_is_one_call_for_each_item_shown(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
     await start(hass, entry, aioclient_mock, snapshot_data)
-    reply = await ask(hass_ws_client, hass, view="tracked", history=False)
-    assert reply["success"] and all(s["history"] == [] for s in reply["result"]["sections"])
-    assert not asked(aioclient_mock, "/history")
+    reply = await ask(hass_ws_client, hass, view="tracked", history=True, items=1)
+    assert reply["success"] and reply["result"]["sections"][0]["history"] == [4.2, 4.0, 3.5]
+    assert [c[1].path for c in asked(aioclient_mock, "/history")] == ["/api/v1/tracked/mouthwash/history"]                  # the one item shown, not both
 
 
 async def test_a_history_that_cannot_be_read_does_not_stop_the_card(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
     await start(hass, entry, aioclient_mock, snapshot_data, history={"status": 500, "json": {"error": "x"}})
-    reply = await ask(hass_ws_client, hass, view="tracked")
+    reply = await ask(hass_ws_client, hass, view="tracked", history=True)
     assert reply["success"] and [s["title"] for s in reply["result"]["sections"]] == ["mouthwash", "milk"]
     assert all(s["history"] == [] for s in reply["result"]["sections"])
-
-
-async def test_an_older_app_without_the_history_endpoint_still_gives_the_rest(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
-    await start(hass, entry, aioclient_mock, snapshot_data, history={"status": 404, "json": {"error": "not_found"}})
-    reply = await ask(hass_ws_client, hass, view="tracked")
-    assert reply["success"] and len(reply["result"]["sections"]) == 2
 
 
 async def test_the_options_reach_the_answer(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
@@ -97,6 +95,8 @@ async def test_the_options_reach_the_answer(hass, hass_ws_client, aioclient_mock
     result = reply["result"]
     assert [s["title"] for s in result["sections"]] == ["mouthwash"] and result["more_items"] == 1
     assert [t["price"] for t in result["sections"][0]["products"]] == [3.5]
+    reply = await ask(hass_ws_client, hass, view="tracked", matches=3, mode="stores")
+    assert [t["store"] for t in reply["result"]["sections"][0]["products"]] == ["Chemist Warehouse", "Coles"]               # one for each store, and no more than there are stores
 
 
 async def test_the_stores_view_answers_with_each_stores_cheapest_products(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
@@ -127,6 +127,12 @@ async def test_only_the_view_is_needed_and_the_rest_have_defaults(hass, hass_ws_
     assert reply["success"] and reply["result"]["view"] == "tracked"                                                       # automatic: something tracked is on the lists
 
 
+async def test_a_card_of_the_last_version_that_asks_for_history_and_the_old_modes_still_works(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
+    await start(hass, entry, aioclient_mock, snapshot_data)
+    reply = await ask(hass_ws_client, hass, view="tracked", per=6, matches=6, mode="stores", items=10, history=True)
+    assert reply["success"] and reply["result"]["sections"][0]["history"] == [4.2, 4.0, 3.5]
+
+
 @pytest.mark.parametrize(
     ("status", "code"),
     [(401, "auth_failed"), (403, "api_disabled"), (404, "app_too_old"), (500, "cannot_connect")],
@@ -147,11 +153,17 @@ async def test_without_the_integration_set_up_it_says_so(hass, hass_ws_client):
     assert not reply["success"] and reply["error"]["code"] == "not_found"
 
 
-@pytest.mark.parametrize("fields", [{"view": "everything"}, {"per": 0}, {"per": 99}, {"matches": 0}, {"matches": 13}, {"items": 0}, {"items": 31}, {"mode": "x"}, {"history": "yes please"}])
+@pytest.mark.parametrize("fields", [{"view": "everything"}, {"per": 0}, {"per": 99}, {"matches": 0}, {"matches": 21}, {"items": 0}, {"items": 31}, {"mode": "x"}, {"history": "yes please"}])
 async def test_a_value_that_is_not_allowed_is_refused(hass, hass_ws_client, aioclient_mock, entry, snapshot_data, fields):
     await start(hass, entry, aioclient_mock, snapshot_data)
     reply = await ask(hass_ws_client, hass, **fields)
     assert not reply["success"] and reply["error"]["code"] == "invalid_format"
+
+
+async def test_twenty_products_for_each_item_is_allowed(hass, hass_ws_client, aioclient_mock, entry, snapshot_data):
+    await start(hass, entry, aioclient_mock, snapshot_data)
+    reply = await ask(hass_ws_client, hass, view="tracked", matches=20, mode="mixed")
+    assert reply["success"] and len(reply["result"]["sections"][0]["products"]) == 12                                      # as many as there are
 
 
 # ---- the client ----

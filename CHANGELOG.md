@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.1
+The card is quieter: a photo with its price on it, and the name when you rest the mouse on it. Works with app 0.38.0 or later. App **0.39.0** gives every store its photo, and app **0.39.1** adds the ▲ and ▼ on a photo (see below).
+
+- **A row of products, not one for each store.** A keyword like "mix" has 21 matches in three stores, so a row of "the cheapest at each store" was three photos. A row is now the cheapest at **every** store (so they compare), then the next cheapest, up to eight, in price order. The new setting `match_mode: mixed` is the default; `stores` (one for each store) and `cheapest` (the cheapest overall) are still there. `matches` now goes up to 20.
+- **Nothing under a photo.** The store and the product name are gone from under the photo. Rest the mouse on a photo to see its name, the store and the was-price (a touch screen has no hover: turn on `captions: names`, or tap the photo to open the product). **The price is at the bottom left** of the photo, and **how much more than the cheapest** ("+$1.40", in red) is **on the photo at the bottom right**, not outside it. On a small photo the two wrap instead of overflowing.
+- **How each product's price moved since last week**, on the photo at the top left: "▼ $0.15" (green) or "▲ $0.49" (red). Nothing is shown when it did not change. It needs app 0.39.1, which sends last week's price of the same product (`prev_price`); an older app sends none, and nothing is shown.
+- **No header chips and no graph.** "Down $0.15 from $1.65", "On special", "Same as last week" and the small price graph are gone from the top of a section, and so is "3 on special" in the summary. A section is its name and "21 matches". "Under your target" stays, and is only shown when it is true. The card no longer asks the app for any price history.
+- **Photos no longer get bigger on a wide card.** A new setting, `tile_size` (small, medium, large), says how big a photo is; a wider card shows **more** of them across (a wide dashboard shows eight, not three huge ones). `columns` is no longer used and is ignored. `show_history` is ignored too, and `captions: auto` means `none`.
+- The websocket command `grocery_tracker/dashboard` takes `mode: mixed` and `matches` up to 20, and no longer fetches the price history unless it is asked for (`history: true`; its default is now `false`). A card of 0.3.0 that asks for history still gets it. The tracked products carry `prev` and `moved`.
+- Text from a web page is still only ever drawn as text, and a picture or link only when it is a plain https address.
+
 ## 0.3.0
 The card shows what you track the way the app's Tracking page does. Works with app 0.38.0 or later; app **0.39.0** adds the one thing an older app cannot do (see the first point).
 

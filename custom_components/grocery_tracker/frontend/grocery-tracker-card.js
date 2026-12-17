@@ -1,22 +1,21 @@
 /*
  * Grocery Tracker card for Home Assistant.
  *
- * One section for each thing you track, laid out like the app's Tracking page: its name and how many products match it, what changed since last week, a few weeks of
- * its lowest price, and a row of the products themselves as photos with a price (the cheapest at each store, so you can compare). Swipe the row sideways, or use the
- * arrows. Without anything you track on this week's lists it shows the cheapest products at each store instead.
- * It asks the Grocery Tracker integration (version 0.3.0 or later) over Home Assistant's websocket: `grocery_tracker/dashboard`. It never talks to the app itself.
+ * One section for each thing you track, as the app's Tracking page has it: its name and how many products match it, and under it a row of those products as photos. Each
+ * photo has its price on it. Rest the mouse on a photo to see what the product is called and where it is sold. Swipe the row sideways, or use the arrows. Without anything
+ * you track on this week's lists it shows the cheapest products at each store instead.
+ * It asks the Grocery Tracker integration (version 0.3.1 or later) over Home Assistant's websocket: `grocery_tracker/dashboard`. It never talks to the app itself.
  *
  *   type: custom:grocery-tracker-card
  *   view: auto            # auto (tracked items, else the cheapest at each store) | tracked | stores
- *   matches: 6            # products shown for each tracked item (1 to 12)
- *   match_mode: stores    # stores (the cheapest at each store, to compare) | cheapest (the cheapest overall)
+ *   match_mode: mixed     # mixed (the cheapest at each store, then the next cheapest) | stores (one for each store) | cheapest (the cheapest overall)
+ *   matches: 8            # most products shown for each tracked item (1 to 20)
  *   max_items: 10         # tracked items shown (1 to 30)
  *   per: 6                # products in each store (1 to 12), for the stores view
  *   layout: scroll        # scroll (a row to swipe) | grid
- *   columns: 4            # how many products fit across (1 to 6); fewer on a narrow card
- *   captions: auto        # auto (store and price difference; names in the stores view) | names (always the name too) | none (photos and prices only)
- *   show_store: true
- *   show_history: true    # the small price history line
+ *   tile_size: medium     # small | medium | large: how big a photo is. A wider card shows more of them, never bigger ones
+ *   captions: none        # none (photos and prices only) | names (the product name under each photo)
+ *   show_store: true      # the store in what shows when you rest the mouse on a photo
  *   show_photos: true
  *   show_header: true
  *   title: ''             # empty uses "Your tracked items" or "The cheapest at each store"
@@ -25,26 +24,29 @@
  *   refresh_minutes: 30
  *   entry_id: ''          # only if you have set up more than one Grocery Tracker
  *
+ * Settings of earlier versions (columns, show_history, captions: auto) are accepted and ignored.
  * Everything from the app is drawn as text (textContent), never as HTML. A picture or a link is used only when it is a plain https address.
  */
 (() => {
   'use strict';
 
-  const VERSION = '0.3.0';
+  const VERSION = '0.3.1';
   const TAG = 'grocery-tracker-card';
   const EDITOR_TAG = 'grocery-tracker-card-editor';
   if (customElements.get(TAG)) return;                         // the file was loaded twice (by the integration and as a resource): the first one stays
 
   const VIEWS = ['auto', 'tracked', 'stores'];
-  const MODES = ['stores', 'cheapest'];
+  const MODES = ['mixed', 'stores', 'cheapest'];
   const LAYOUTS = ['scroll', 'grid'];
-  const CAPTIONS = ['auto', 'names', 'none'];
+  const CAPTIONS = ['none', 'names'];
+  const TILE_SIZES = Object.freeze({ small: 110, medium: 150, large: 200 });       // px: about how wide a photo is drawn
   const DEFAULTS = Object.freeze({
-    view: 'auto', per: 6, matches: 6, match_mode: 'stores', max_items: 10, layout: 'scroll', columns: 4, captions: 'auto', show_store: true, show_history: true,
+    view: 'auto', per: 6, matches: 8, match_mode: 'mixed', max_items: 10, layout: 'scroll', tile_size: 'medium', captions: 'none', show_store: true,
     show_photos: true, show_header: true, title: '', app_link: '', app_label: 'Open Grocery Tracker', refresh_minutes: 30, entry_id: '',
   });
   const LINK_OK = /^(?:https?:\/\/[^\s"'<>`\\]{1,300}|\/(?!\/)[^\s"'<>`\\]{0,299})$/;
-  const MIN_TILE = 92;                                         // px: the narrowest a product is drawn, so the columns shrink on a narrow card
+  const MIN_TILE = 84;                                         // px: the narrowest a photo is drawn
+  const MAX_ACROSS = 12;
   const GAP = 8;
 
   // ---- the settings ----
@@ -63,14 +65,13 @@
     return {
       view: pick(c.view, VIEWS, DEFAULTS.view),
       per: whole(c.per, 1, 12, DEFAULTS.per),
-      matches: whole(c.matches, 1, 12, DEFAULTS.matches),
+      matches: whole(c.matches, 1, 20, DEFAULTS.matches),
       match_mode: pick(c.match_mode, MODES, DEFAULTS.match_mode),
       max_items: whole(c.max_items, 1, 30, DEFAULTS.max_items),
       layout: pick(c.layout, LAYOUTS, DEFAULTS.layout),
-      columns: whole(c.columns, 1, 6, DEFAULTS.columns),
+      tile_size: pick(c.tile_size, Object.keys(TILE_SIZES), DEFAULTS.tile_size),
       captions: pick(c.captions, CAPTIONS, DEFAULTS.captions),
       show_store: flag(c.show_store, DEFAULTS.show_store),
-      show_history: flag(c.show_history, DEFAULTS.show_history),
       show_photos: flag(c.show_photos, DEFAULTS.show_photos),
       show_header: flag(c.show_header, DEFAULTS.show_header),
       title: line(c.title, 80),
@@ -94,12 +95,6 @@
     for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
     return el;
   }
-  const NS = 'http://www.w3.org/2000/svg';
-  const svgEl = (name, attrs) => {
-    const el = document.createElementNS(NS, name);
-    for (const [key, value] of Object.entries(attrs || {})) el.setAttribute(key, String(value));
-    return el;
-  };
   const svg = (markup) => {
     const holder = document.createElement('template');
     holder.innerHTML = markup;                                  // fixed markup written here, never anything from the app
@@ -120,39 +115,10 @@
   };
   function describeError(err) {
     const code = err && err.code;
-    if (code === 'unknown_command') return 'Update the Grocery Tracker integration to version 0.3.0 or later, then restart Home Assistant.';
+    if (code === 'unknown_command') return 'Update the Grocery Tracker integration to version 0.3.1 or later, then restart Home Assistant.';
     if (code === 'invalid_format') return 'The card settings were not accepted: ' + (err.message || 'invalid format') + '.';
     if (err && typeof err.message === 'string' && err.message) return err.message;
     return 'The Grocery Tracker card could not load.';
-  }
-
-  // What changed since last week, in the words of the app's Tracking page.
-  function changeChip(change) {
-    if (!change || typeof change !== 'object') return null;
-    const amount = num(change.amount), was = num(change.was);
-    if (change.kind === 'down' && amount != null && was != null) return h('span', { class: 'chip good', text: `Down ${money(amount)} from ${money(was)}` });
-    if (change.kind === 'up' && amount != null && was != null) return h('span', { class: 'chip bad', text: `Up ${money(amount)} from ${money(was)}` });
-    if (change.kind === 'same') return h('span', { class: 'chip flat', text: 'Same as last week' });
-    if (change.kind === 'new') return h('span', { class: 'chip info', text: 'New this week' });
-    return null;
-  }
-
-  // A few weeks of the lowest price as a small line. Colour says which way the last week went: green for cheaper, red for dearer. Drawn from numbers only.
-  function sparkline(points) {
-    const values = (Array.isArray(points) ? points : []).map(num).filter((v) => v != null && v > 0);
-    if (values.length < 2) return null;
-    const W = 64, H = 22, P = 3;
-    const lo = Math.min(...values), hi = Math.max(...values), span = hi - lo || 1;
-    const xy = values.map((v, i) => [P + (i * (W - 2 * P)) / (values.length - 1), hi === lo ? H / 2 : H - P - ((v - lo) / span) * (H - 2 * P)]);
-    const last = values[values.length - 1], before = values[values.length - 2];
-    const tone = last < before - 0.004 ? 'down' : last > before + 0.004 ? 'up' : 'flat';
-    const label = `Lowest price each week for the last ${values.length} weeks: ${money(values[0])} to ${money(last)}`;
-    const chart = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': label, class: `spark ${tone}` });
-    const title = svgEl('title'); title.textContent = label; chart.append(title);
-    chart.append(svgEl('polyline', { points: xy.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' '), fill: 'none', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-    const [cx, cy] = xy[xy.length - 1];
-    chart.append(svgEl('circle', { cx: cx.toFixed(1), cy: cy.toFixed(1), r: 2.4 }));
-    return chart;
   }
 
   // Show only the box of the page picture a product is in (the boxes come from the app's AI reading of a catalogue page). The page picture is the store's own, drawn by
@@ -188,22 +154,11 @@
     .app:focus-visible, .arrow:focus-visible, .retry:focus-visible, a.tile:focus-visible, .more:focus-visible, .rail:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .sec { display: grid; gap: 8px; min-width: 0; }
     .sec + .sec { border-top: 1px solid var(--divider-color, #ddd); padding-top: 12px; }
-    .sh { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; min-width: 0; }
-    .sh-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+    .sh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; }
     .st { font-size: 15px; font-weight: 600; color: var(--primary-text-color); overflow-wrap: anywhere; }
     .sm { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; }
-    .sh-side { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
     .chip { padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; color: var(--primary-text-color);
-            background: color-mix(in srgb, var(--warning-color, #ff9800) 24%, transparent); }
-    .chip.good { background: color-mix(in srgb, var(--success-color, #43a047) 26%, transparent); }
-    .chip.bad { background: color-mix(in srgb, var(--error-color, #db4437) 24%, transparent); }
-    .chip.flat { background: color-mix(in srgb, var(--secondary-text-color, #888) 18%, transparent); }
-    .chip.info { background: color-mix(in srgb, var(--primary-color, #03a9f4) 22%, transparent); }
-    .spark { display: block; flex: none; }
-    .spark polyline { stroke: var(--secondary-text-color, #888); }
-    .spark circle { fill: var(--secondary-text-color, #888); }
-    .spark.down polyline { stroke: var(--success-color, #43a047); } .spark.down circle { fill: var(--success-color, #43a047); }
-    .spark.up polyline { stroke: var(--error-color, #db4437); } .spark.up circle { fill: var(--error-color, #db4437); }
+            background: color-mix(in srgb, var(--success-color, #43a047) 26%, transparent); }
     .rail-wrap { position: relative; min-width: 0; }
     .rail { display: grid; grid-auto-flow: column; grid-auto-columns: calc((100% - (var(--cols) - 1) * var(--gap)) / var(--cols)); gap: var(--gap);
             overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity; padding-bottom: 2px; }
@@ -211,7 +166,7 @@
     .rail > * { min-width: 0; scroll-snap-align: start; }
     .grid { display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); gap: var(--gap); }
     .tile { display: flex; flex-direction: column; gap: 5px; min-width: 0; color: inherit; text-decoration: none; border-radius: 12px; align-self: start; }
-    a.tile:hover .cap.name { text-decoration: underline; }
+    a.tile:hover .cap { text-decoration: underline; }
     .photo { position: relative; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden; background: #fff; border: 1px solid var(--divider-color, #ddd); }
     .tile.best .photo { border-color: var(--success-color, #43a047); box-shadow: 0 0 0 1px var(--success-color, #43a047); }
     .photo.none { display: grid; place-items: center; background: color-mix(in srgb, var(--secondary-text-color, #888) 10%, transparent); color: var(--secondary-text-color); }
@@ -221,18 +176,28 @@
     .tile.sold .photo > img, .tile.sold .crop { opacity: .38; }
     .crop { position: absolute; overflow: hidden; background: #fff; }
     .crop > img { position: absolute; max-width: none; max-height: none; }
-    .badge { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 2px 9px; border-radius: 999px; background: rgba(36, 41, 49, .93); color: #fff;
-             font-size: 13px; font-weight: 700; line-height: 1.35; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+    /* the price at the bottom left, how much more than the cheapest at the bottom right (above the price when the photo is too narrow for both) */
+    .pills { position: absolute; z-index: 2; left: 6px; right: 6px; bottom: 6px; display: flex; flex-wrap: wrap-reverse; justify-content: space-between; align-items: flex-end; gap: 4px; pointer-events: none; }
+    .badge, .diff { padding: 2px 8px; border-radius: 999px; background: rgba(36, 41, 49, .93); color: #fff; font-size: 13px; font-weight: 700; line-height: 1.35; white-space: nowrap;
+                    font-variant-numeric: tabular-nums; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
     .tile.best .badge { background: #185744; }
     .tile.sold .badge { text-decoration: line-through; }
-    .flag { position: absolute; left: 6px; top: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; background: #f5b400; color: #1c1c1c; }
-    .page { position: absolute; right: 6px; top: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: rgba(0,0,0,.62); color: #fff; }
-    .cap { font-size: 12px; line-height: 1.3; color: var(--secondary-text-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .cap.name { color: var(--primary-text-color); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
-    .cap.line { display: flex; gap: 6px; align-items: baseline; }
-    .cap.line .where { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-    .cap .diff { flex: none; color: var(--error-color, #db4437); font-weight: 600; }
-    .cap .out { flex: none; }
+    .diff { margin-left: auto; color: #ff9e94; font-size: 12px; }
+    .moved { position: absolute; z-index: 2; left: 6px; top: 6px; padding: 1px 7px; border-radius: 999px; background: #1d7a4b; color: #fff; font-size: 11px; font-weight: 700;
+             line-height: 1.4; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+    .moved.up { background: #b3261e; }
+    .page { position: absolute; z-index: 2; right: 6px; top: 6px; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600; background: rgba(0,0,0,.62); color: #fff; }
+    /* what the product is called and where it is sold: shown when the mouse is on the photo (or the photo has the keyboard focus), so a row of photos stays quiet */
+    .tip { position: absolute; z-index: 3; left: 0; right: 0; top: 0; padding: 8px 8px 26px; color: #fff; font-size: 12px; line-height: 1.3; pointer-events: none; opacity: 0;
+           transition: opacity .12s; background: linear-gradient(to bottom, rgba(18, 22, 26, .95) 0%, rgba(18, 22, 26, .84) 62%, rgba(18, 22, 26, 0) 100%); }
+    .tip .tn { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; font-weight: 600; overflow-wrap: anywhere; }
+    .tip .ts { display: block; margin-top: 2px; font-size: 11px; opacity: .86; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tile:hover .tip, .tile:focus-visible .tip, .tile:focus-within .tip { opacity: 1; }
+    @media (hover: none) { .tip { display: none; } }
+    @media (prefers-reduced-motion: reduce) { .tip { transition: none; } }
+    .ts-small .badge { font-size: 12px; padding: 1px 7px; } .ts-small .diff { font-size: 11px; padding: 1px 6px; } .ts-small .moved { font-size: 10.5px; }
+    .ts-large .badge { font-size: 14px; } .ts-large .diff { font-size: 13px; } .ts-large .moved { font-size: 12px; }
+    .cap { font-size: 12px; line-height: 1.3; color: var(--primary-text-color); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
     .more { box-sizing: border-box; aspect-ratio: 1 / 1; align-self: start; display: grid; place-content: center; text-align: center; border-radius: 12px; padding: 4px;
             border: 1px dashed var(--divider-color, #bbb); background: transparent; color: var(--secondary-text-color); font: inherit; }
     .more b { display: block; font-size: 17px; font-weight: 700; color: var(--primary-text-color); }
@@ -252,7 +217,7 @@
     @keyframes pulse { 50% { opacity: .45; } }
     @media (prefers-reduced-motion: reduce) { .skeleton i { animation: none; } .rail { scroll-behavior: auto; } }
     /* the arrows float over the end of a row: what is under them is blurred and faded, not cut off by a block. They cover the photos, not the text under them. */
-    .arrow { position: absolute; z-index: 2; top: 0; width: 52px; padding: 0; border: 0; background: transparent; color: var(--primary-color); cursor: pointer; display: flex; align-items: center; isolation: isolate; }
+    .arrow { position: absolute; z-index: 4; top: 0; width: 52px; padding: 0; border: 0; background: transparent; color: var(--primary-color); cursor: pointer; display: flex; align-items: center; isolation: isolate; }
     .arrow[hidden] { display: none; }
     .arrow.prev { left: 0; justify-content: flex-start; padding-left: 2px; }
     .arrow.next { right: 0; justify-content: flex-end; padding-right: 2px; }
@@ -290,7 +255,7 @@
     }
 
     static getConfigElement() { return document.createElement(EDITOR_TAG); }
-    static getStubConfig() { return { view: 'auto', matches: 6, layout: 'scroll', columns: 4 }; }
+    static getStubConfig() { return { view: 'auto', matches: 8, layout: 'scroll', tile_size: 'medium' }; }
 
     setConfig(config) {
       if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Invalid configuration');
@@ -309,7 +274,7 @@
     }
     get hass() { return this._hass; }
 
-    getCardSize() { return 2 + 3 * Math.max(1, (this._data && this._data.sections ? this._data.sections.length : 2)); }
+    getCardSize() { return 2 + 2 * Math.max(1, (this._data && this._data.sections ? this._data.sections.length : 2)); }
     getGridOptions() { return { columns: 12, min_columns: 4 }; }
 
     connectedCallback() {
@@ -332,7 +297,7 @@
       if (this._observer) { this._observer.disconnect(); this._observer = null; }
     }
 
-    _signature(c) { return JSON.stringify([c.view, c.per, c.matches, c.match_mode, c.max_items, c.show_history, c.entry_id]); }
+    _signature(c) { return JSON.stringify([c.view, c.per, c.matches, c.match_mode, c.max_items, c.entry_id]); }
     _stale() { return Date.now() - this._loadedAt > this._config.refresh_minutes * 60000; }
     _startTimer() {
       clearInterval(this._timer);
@@ -347,7 +312,7 @@
       if (!this._data) this._render();
       try {
         const data = await this._hass.callWS({
-          type: 'grocery_tracker/dashboard', view: c.view, per: c.per, matches: c.matches, mode: c.match_mode, items: c.max_items, history: c.show_history,
+          type: 'grocery_tracker/dashboard', view: c.view, per: c.per, matches: c.matches, mode: c.match_mode, items: c.max_items,
           ...(c.entry_id ? { entry_id: c.entry_id } : {}),
         });
         if (ticket !== this._ticket) return;                     // a newer request has been made since: this answer is out of date
@@ -362,11 +327,19 @@
       this._render();
     }
 
+    // How many photos fit across: as many as the card has room for at the size chosen, so a wider card shows more of them rather than bigger ones.
+    _fit(width) {
+      const target = TILE_SIZES[this._config ? this._config.tile_size : DEFAULTS.tile_size];
+      const inner = width - 28;
+      let cols = Math.floor((inner + GAP) / (target + GAP));
+      if (cols < 2 && inner >= 2 * MIN_TILE + GAP) cols = 2;
+      return Math.max(1, Math.min(MAX_ACROSS, cols));
+    }
+
     _resized() {
       const width = this.getBoundingClientRect().width;
       if (!width) return;
-      const fits = Math.max(1, Math.floor((width - 28 + GAP) / (MIN_TILE + GAP)));
-      const cols = Math.max(1, Math.min(this._config ? this._config.columns : 4, fits));
+      const cols = this._fit(width);
       if (cols !== this._cols) { this._cols = cols; this._card.style.setProperty('--cols', String(cols)); }
       for (const item of this._crops) applyCrop(item);
       for (const sync of this._rails.values()) sync();
@@ -395,7 +368,6 @@
       if (!d || d.view !== 'tracked' || !d.counts) return '';
       const c = d.counts;
       const bits = [`${c.seen} of your ${plural(c.tracked, 'tracked item')} ${c.seen === 1 ? 'is' : 'are'} on this week's lists`];
-      if (c.on_special) bits.push(`${c.on_special} on special`);
       if (c.under_target) bits.push(`${c.under_target} under your target`);
       return bits.join(' \u00b7 ');
     }
@@ -406,9 +378,9 @@
       const kept = new Map([...this._rails].map(([id, sync]) => [id, sync.rail ? sync.rail.scrollLeft : 0]));
       this._crops = [];
       this._rails = new Map();
-      const cols = this._cols || c.columns;
+      const cols = this._cols || this._fit(this.getBoundingClientRect().width || 480);
       this._card.style.setProperty('--cols', String(cols));
-      const body = h('div', { class: 'wrap' });
+      const body = h('div', { class: `wrap ts-${c.tile_size}` });
       const d = this._data;
       if (c.show_header) body.append(this._header(d));
       if (this._error && !d) {
@@ -445,27 +417,20 @@
         c.app_link ? h('button', { class: 'app', type: 'button', text: `${c.app_label} \u203a`, onclick: () => this._openApp() }) : null);
     }
 
-    // One section: a tracked item (its facts, what changed, its history, then its products) or one store's cheapest products.
+    // One section: a tracked item (its name, how many products match it, then a row of them) or one store's cheapest products.
     _section(section) {
       const c = this._config;
       const tracked = section.kind === 'tracked';
       const products = (Array.isArray(section.products) ? section.products : []).filter((p) => p && typeof p === 'object');
-      const mixed = products.some((p) => !p.special);                                      // in a row where everything is on special, a flag on each photo says nothing
-      const tiles = products.map((p) => this._tile(p, tracked, products.length > 1, !tracked || mixed));
+      const tiles = products.map((p) => this._tile(p, tracked, products.length > 1));
       const hidden = num(section.more);
       if (tracked && hidden && hidden > 0) tiles.push(this._moreTile(hidden));
       const group = h('section', { class: 'sec' });
       if (section.title) {
-        const side = [];
-        if (tracked) {
-          const chips = [changeChip(section.change)];
-          if (section.under_target) chips.push(h('span', { class: 'chip good', text: num(section.target) != null ? `Under your ${money(section.target)} target` : 'Under your target' }));
-          if (section.special) chips.push(h('span', { class: 'chip', text: 'On special' }));
-          side.push(...chips, c.show_history ? sparkline(section.history) : null);
-        }
         group.append(h('div', { class: 'sh' },
-          h('div', { class: 'sh-main' }, h('span', { class: 'st', text: String(section.title) }), section.meta ? h('span', { class: 'sm', text: String(section.meta) }) : null),
-          side.some(Boolean) ? h('div', { class: 'sh-side' }, ...side) : null));
+          h('span', { class: 'st', text: String(section.title) }),
+          section.meta ? h('span', { class: 'sm', text: String(section.meta) }) : null,
+          tracked && section.under_target ? h('span', { class: 'chip', text: num(section.target) != null ? `Under your ${money(section.target)} target` : 'Under your target' }) : null));
       }
       if (c.layout === 'grid') {
         group.append(h('div', { class: 'grid' }, ...tiles));
@@ -478,7 +443,7 @@
         const over = rail.scrollWidth > rail.clientWidth + 1;
         prev.hidden = !over || rail.scrollLeft <= 4;
         next.hidden = !over || rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 4;
-        const photo = rail.querySelector('.photo');                          // the arrows cover the pictures, not the text under them
+        const photo = rail.querySelector('.photo');                          // the arrows cover the pictures, not a caption under them
         for (const arrow of [prev, next]) arrow.style.height = photo ? photo.offsetHeight + 'px' : '';
       };
       sync.rail = rail;
@@ -500,30 +465,23 @@
         : h('div', { class: 'more', role: 'note', 'aria-label': plural(count, 'more product') }, ...inner);
     }
 
-    _tile(p, tracked, compare, flagged) {
+    _tile(p, tracked, compare) {
       const c = this._config;
-      const price = num(p.price), was = num(p.was_price), diff = num(p.diff);
+      const price = num(p.price), was = num(p.was_price), diff = tracked && compare ? num(p.diff) : null, moved = num(p.moved);
       const link = typeof p.url === 'string' ? httpsOnly(p.url) : '';
-      const label = [p.name, price != null ? money(price) : '', was != null ? `was ${money(was)}` : '', p.store, diff != null && diff > 0 ? `${money(diff)} more than the cheapest` : '',
-                     p.sold_out ? 'sold out' : '', p.special ? 'on special' : ''].filter(Boolean).join(', ');
+      const movedWords = moved != null && moved < 0 ? `down ${money(-moved)} from last week` : moved != null && moved > 0 ? `up ${money(moved)} from last week` : '';
+      const label = [p.name, price != null ? money(price) : '', was != null ? `was ${money(was)}` : '', c.show_store ? p.store : '', diff != null && diff > 0 ? `${money(diff)} more than the cheapest` : '',
+                     movedWords, p.sold_out ? 'sold out' : '', p.special ? 'on special' : ''].filter(Boolean).join(', ');
       const best = !!(tracked && compare && p.cheapest);
       const tile = h(link ? 'a' : 'div', { class: `tile${best ? ' best' : ''}${p.sold_out ? ' sold' : ''}`, 'aria-label': label,
                                             ...(link ? { href: link, target: '_blank', rel: 'noopener noreferrer' } : { role: 'group' }) });
-      tile.append(c.show_photos ? this._photo(p, price, flagged) : h('div', { class: 'photo plain' }, price != null ? h('b', { text: money(price) }) : null));
-      if (c.captions !== 'none') {
-        const names = c.captions === 'names' || !tracked;
-        if (names && p.name) tile.append(h('div', { class: 'cap name', text: String(p.name), title: String(p.name) }));
-        const where = tracked && c.show_store && p.store ? String(p.store) : '';
-        const more = tracked && compare && diff != null && diff > 0 ? `+${money(diff)}` : '';
-        if (where || more || p.sold_out) {
-          tile.append(h('div', { class: 'cap line', ...(where ? { title: where } : {}) },
-            where ? h('span', { class: 'where', text: where }) : null, more ? h('span', { class: 'diff', text: more }) : null, p.sold_out ? h('span', { class: 'out', text: 'Sold out' }) : null));
-        }
-      }
+      tile.append(c.show_photos ? this._photo(p, price, diff, moved) : h('div', { class: 'photo plain', ...(p.name ? { title: String(p.name) } : {}) }, price != null ? h('b', { text: money(price) }) : null));
+      if (c.captions === 'names' && p.name) tile.append(h('div', { class: 'cap', text: String(p.name), title: String(p.name) }));
       return tile;
     }
 
-    _photo(p, price, flagged) {
+    _photo(p, price, diff, moved) {
+      const c = this._config;
       const src = typeof p.image === 'string' ? httpsOnly(p.image) : '';
       const photo = h('div', { class: src ? 'photo' : 'photo none' });
       if (!src) {
@@ -541,15 +499,23 @@
         } else {
           photo.append(img);
         }
-        img.addEventListener('error', () => {                                // a picture that will not load: the placeholder, keeping the price and the flags on top of it
-          for (const node of [...photo.children]) if (!node.matches('.badge, .flag, .page')) node.remove();
+        img.addEventListener('error', () => {                                // a picture that will not load: the placeholder, keeping the price and what is written on top of it
+          for (const node of [...photo.children]) if (!node.matches('.pills, .moved, .page, .tip')) node.remove();
           photo.prepend(svg(CART));
           photo.classList.add('none');
         });
       }
-      if (p.special && flagged) photo.append(h('span', { class: 'flag', text: 'Special' }));
+      if (moved != null && moved !== 0) photo.append(h('span', { class: `moved ${moved < 0 ? 'down' : 'up'}`, 'aria-hidden': 'true', text: `${moved < 0 ? '\u25bc' : '\u25b2'} ${money(Math.abs(moved))}` }));
       if (p.ai && p.page) photo.append(h('span', { class: 'page', text: `Page ${p.page}` }));
-      if (price != null) photo.append(h('span', { class: 'badge', text: money(price) }));
+      if (price != null || (diff != null && diff > 0)) {
+        photo.append(h('div', { class: 'pills' },
+          price != null ? h('span', { class: 'badge', text: money(price) }) : null,
+          diff != null && diff > 0 ? h('span', { class: 'diff', text: `+${money(diff)}` }) : null));
+      }
+      const where = [c.show_store ? p.store : '', num(p.was_price) != null ? `was ${money(p.was_price)}` : '', p.special ? 'on special' : '', p.sold_out ? 'sold out' : ''].filter(Boolean).join(' \u00b7 ');
+      if (p.name || where) {
+        photo.append(h('div', { class: 'tip', 'aria-hidden': 'true' }, p.name ? h('span', { class: 'tn', text: String(p.name) }) : null, where ? h('span', { class: 'ts', text: where }) : null));
+      }
       return photo;
     }
   }
@@ -558,15 +524,14 @@
   const EDITOR_FIELDS = [
     { key: 'title', label: 'Title', kind: 'text', hint: 'Empty uses "Your tracked items" or "The cheapest at each store".' },
     { key: 'view', label: 'What to show', kind: 'select', options: [['auto', 'Automatic: my tracked items, or the cheapest at each store when none are on the lists'], ['tracked', 'Only my tracked items'], ['stores', 'The cheapest at each store']] },
-    { key: 'match_mode', label: 'Products shown for each tracked item', kind: 'select', options: [['stores', 'The cheapest at each store, to compare'], ['cheapest', 'The cheapest overall']] },
-    { key: 'matches', label: 'Most products for each tracked item', kind: 'number', min: 1, max: 12, hint: 'The rest are counted at the end of the row.' },
+    { key: 'match_mode', label: 'Products shown for each tracked item', kind: 'select', options: [['mixed', 'The cheapest at each store, then the next cheapest'], ['stores', 'The cheapest at each store only'], ['cheapest', 'The cheapest overall']] },
+    { key: 'matches', label: 'Most products for each tracked item', kind: 'number', min: 1, max: 20, hint: 'The rest are counted at the end of the row.' },
     { key: 'max_items', label: 'Most tracked items to show', kind: 'number', min: 1, max: 30, hint: 'In the same order as the app\'s Tracking page.' },
     { key: 'per', label: 'Products in each store', kind: 'number', min: 1, max: 12, hint: 'For the cheapest-at-each-store view.' },
     { key: 'layout', label: 'Layout', kind: 'select', options: [['scroll', 'A row to swipe sideways'], ['grid', 'A grid']] },
-    { key: 'columns', label: 'Products across', kind: 'number', min: 1, max: 6, hint: 'Fewer fit on a narrow card.' },
-    { key: 'captions', label: 'Text under each photo', kind: 'select', options: [['auto', 'Automatic: the store and how much more it costs (names in the store view)'], ['names', 'Always the product name too'], ['none', 'None: just photos and prices']] },
-    { key: 'show_store', label: 'Show the store name under tracked products', kind: 'check' },
-    { key: 'show_history', label: 'Show the price history line', kind: 'check' },
+    { key: 'tile_size', label: 'Size of a photo', kind: 'select', options: [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], hint: 'A wider card shows more photos, not bigger ones.' },
+    { key: 'captions', label: 'Text under each photo', kind: 'select', options: [['none', 'None: the name shows when you rest the mouse on a photo'], ['names', 'The product name']] },
+    { key: 'show_store', label: 'Show the store when you rest the mouse on a photo', kind: 'check' },
     { key: 'show_photos', label: 'Show photos', kind: 'check' },
     { key: 'show_header', label: 'Show the title and summary', kind: 'check' },
     { key: 'app_link', label: 'Link to the app', kind: 'text', hint: 'A path on Home Assistant such as /local_grocery_tracker, or a web address. Empty for no button.', placeholder: '/local_grocery_tracker' },
@@ -665,7 +630,7 @@
   window.customCards.push({
     type: TAG,
     name: 'Grocery Tracker',
-    description: 'Each thing you track as a row of photos and prices to compare, with what changed since last week. Needs the Grocery Tracker integration 0.3.0 or later.',
+    description: 'Each thing you track as a row of photos with their prices. Rest the mouse on a photo for its name. Needs the Grocery Tracker integration 0.3.1 or later.',
     preview: true,
     documentationURL: 'https://github.com/Lilydales/HA-Grocery-Tracker',
   });

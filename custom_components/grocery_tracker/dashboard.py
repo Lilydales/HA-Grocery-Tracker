@@ -4,8 +4,8 @@ The card cannot read the app itself: the browser cannot reach the app's address,
 and this module turns the app's answers into plain, already-checked groups of products for the card to draw.
 
 Two views:
-  tracked  one section for each thing you track, laid out like the app's Tracking page: its name and how many products match it, what changed since last week, a few weeks
-           of its lowest price, and a row of the products themselves (the cheapest at each store, so they compare, or simply the cheapest few)
+  tracked  one section for each thing you track, laid out like the app's Tracking page: its name and how many products match it, and a row of the products themselves.
+           A row is by default the cheapest product at each store (so they compare), then the next cheapest, up to the number asked for
   stores   the cheapest products at each store (every profile of one website is one store, as on the Products page)
 "auto" is tracked when at least one tracked item is on this week's lists, and stores otherwise.
 
@@ -21,15 +21,16 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 VIEWS = ("auto", "tracked", "stores")
-MODES = ("stores", "cheapest")
+MODES = ("mixed", "stores", "cheapest")
+DEFAULT_MODE = "mixed"
 DEFAULT_PER = 6                  # products in each store, for the stores view
 MIN_PER, MAX_PER = 1, 12
-DEFAULT_MATCHES = 6              # products shown for each tracked item
-MIN_MATCHES, MAX_MATCHES = 1, 12
+DEFAULT_MATCHES = 8              # products shown for each tracked item
+MIN_MATCHES, MAX_MATCHES = 1, 20
 DEFAULT_ITEMS = 10               # tracked items shown (the rest are in the app)
 MIN_ITEMS, MAX_ITEMS = 1, 30
 TRACKED_MAX = MAX_ITEMS
-HISTORY_WEEKS = 8                # weeks of price history drawn for a tracked item
+HISTORY_WEEKS = 8                # weeks of price history, when it is asked for
 HISTORY_PARALLEL = 4             # history is asked for four items at a time, so a long list is not a burst of requests
 FETCH_SLACK = 4                  # fetch this many times what is shown from each store, so duplicates and sold-out items can be skipped
 FETCH_MAX = 100
@@ -108,14 +109,19 @@ def usable(row: dict[str, Any]) -> bool:
 
 
 def tile(row: dict[str, Any], *, special: bool | None = None, under_target: bool = False, drop: bool = False, target: Any = None) -> dict[str, Any]:
-    """One product as the card draws it."""
+    """One product as the card draws it. `prev` is what the same product cost last week (app 0.39.1 and later send it), and `moved` is how much its price changed since:
+    below zero is cheaper, above zero is dearer, and None when it did not change or last week's price is not known."""
     cost = price(row.get("price"))
     was = price(row.get("was_price"))
+    prev = price(row.get("prev_price"))
+    moved = round(cost - prev, 2) if cost is not None and prev is not None and abs(cost - prev) >= 0.005 else None
     return {
         "name": text(row.get("name")),
         "size": text(row.get("size"), 40) or None,
         "price": cost,
         "was_price": was if was is not None and cost is not None and was > cost else None,
+        "prev": prev,
+        "moved": moved,
         "unit_price": text(row.get("unit_price"), 40) or None,
         "store": text(row.get("store_name") or row.get("store"), STORE_CHARS) or None,
         "image": https(row.get("image")),
@@ -258,9 +264,39 @@ def cheapest_rows(item: dict[str, Any]) -> list[dict[str, Any]]:
     return sorted((m for m in _list(item.get("matches")) if isinstance(m, dict) and price(m.get("price")) is not None), key=lambda m: price(m.get("price")) or 0)
 
 
+def _same_product(row: dict[str, Any]) -> tuple[str, str, float | None]:
+    """What makes two rows the same product: the same store, the same id (or name), the same price."""
+    return (str(row.get("store") or row.get("store_name") or ""), str(row.get("id") or row.get("name") or ""), price(row.get("price")))
+
+
+def mixed_rows(item: dict[str, Any], matches: int) -> list[dict[str, Any]]:
+    """`matches` products: the cheapest in every store first (so every store is there to compare), then the next cheapest of the rest until the row is full, all in price
+    order. With more stores than `matches`, the cheapest stores. A keyword with 21 matches in 3 stores is no longer a row of 3."""
+    stores = per_store_rows(item)
+    chosen = stores[:matches]
+    taken = {_same_product(r) for r in chosen}
+    for row in cheapest_rows(item):
+        if len(chosen) >= matches:
+            break
+        key = _same_product(row)
+        if key not in taken:
+            taken.add(key)
+            chosen.append(row)
+    chosen.sort(key=lambda r: (price(r.get("price")) or 0, text(r.get("name")).casefold()))
+    return chosen
+
+
+def rows_for(item: dict[str, Any], matches: int, mode: str) -> list[dict[str, Any]]:
+    if mode == "cheapest":
+        return cheapest_rows(item)[:matches]
+    if mode == "stores":
+        return per_store_rows(item)[:matches]
+    return mixed_rows(item, matches)
+
+
 def item_section(item: dict[str, Any], matches: int, mode: str, points: list[float]) -> dict[str, Any]:
-    """One tracked item as a section: its heading facts, what changed, its history, and the products to draw."""
-    rows = (cheapest_rows(item) if mode == "cheapest" else per_store_rows(item))[:matches]
+    """One tracked item as a section: its heading facts and the products to draw."""
+    rows = rows_for(item, matches, mode)
     prices = [price(r.get("price")) for r in rows]
     lowest = price(item.get("lowest_price")) or min((p for p in prices if p is not None), default=None)
     tiles = []
@@ -296,7 +332,7 @@ def tracked_sections(payload: Any, matches: int, mode: str, items: int, historie
     seen, missing, total = ranked(payload)
     limit = min(MAX_ITEMS, max(MIN_ITEMS, int(items)))
     matches = min(MAX_MATCHES, max(MIN_MATCHES, int(matches)))
-    mode = mode if mode in MODES else "stores"
+    mode = mode if mode in MODES else DEFAULT_MODE
     sections = [item_section(i, matches, mode, (histories or {}).get(str(i.get("id")), [])) for i in seen[:limit]]
     counts = {"tracked": total, "seen": len(seen), "on_special": sum(1 for i in seen if i.get("on_special")), "under_target": sum(1 for i in seen if i.get("below_target"))}
     return sections, [t for t in (text(i.get("label"), 60) for i in missing) if t], counts, max(0, len(seen) - limit)
@@ -326,7 +362,7 @@ def stores_sections(stores: list[dict[str, Any]], products: dict[str, list[dict[
 
 
 def build(view: str, tracked_payload: dict[str, Any] | None, products: dict[str, list[dict[str, Any]]], stores: list[dict[str, Any]], per: int, now: datetime | None = None,
-          *, matches: int = DEFAULT_MATCHES, mode: str = "stores", items: int = DEFAULT_ITEMS, histories: dict[str, list[float]] | None = None) -> dict[str, Any]:
+          *, matches: int = DEFAULT_MATCHES, mode: str = DEFAULT_MODE, items: int = DEFAULT_ITEMS, histories: dict[str, list[float]] | None = None) -> dict[str, Any]:
     """The answer the card gets. `view` may be auto, tracked or stores; the answer says which one it is."""
     per = min(MAX_PER, max(MIN_PER, int(per)))
     sections: list[dict[str, Any]] = []
@@ -374,9 +410,9 @@ async def fetch_histories(client: Client, ids: list[str]) -> dict[str, list[floa
 
 
 async def fetch_and_build(client: Client, stores: list[dict[str, Any]], view: str, per: int, now: datetime | None = None, *, matches: int = DEFAULT_MATCHES,
-                          mode: str = "stores", items: int = DEFAULT_ITEMS, history: bool = True) -> dict[str, Any]:
-    """Ask the app only for what the view needs, then build the answer. Tracked needs one call, and one more for the history of each item shown; stores needs one call for
-    each store, asked together."""
+                          mode: str = DEFAULT_MODE, items: int = DEFAULT_ITEMS, history: bool = False) -> dict[str, Any]:
+    """Ask the app only for what the view needs, then build the answer. Tracked needs one call (and one more for the history of each item shown, only when `history` is
+    asked for: the card no longer draws it); stores needs one call for each store, asked together."""
     if view not in VIEWS:
         view = "auto"
     per = min(MAX_PER, max(MIN_PER, int(per)))
